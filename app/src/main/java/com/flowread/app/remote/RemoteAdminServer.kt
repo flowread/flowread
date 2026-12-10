@@ -116,6 +116,9 @@ class RemoteAdminServer(
             request.method == "POST" && path == "/api/import" ->
                 importResponse(request)
 
+            request.method == "POST" && path == "/api/create" ->
+                createResponse(request)
+
             request.method == "POST" && path == "/api/delete" ->
                 deleteResponse(request)
 
@@ -202,6 +205,32 @@ class RemoteAdminServer(
                 append('}')
             }
             append("]}")
+        }
+        return json(200, body)
+    }
+
+    private suspend fun createResponse(request: HttpRequest): ServerResponse {
+        val fields = parseQuery(String(request.body, Charsets.UTF_8))
+        val content = fields["content"].orEmpty()
+        if (content.isBlank()) throw HttpError(400, "请输入文章内容")
+
+        val imported = runCatching {
+            importer.importText(
+                fileName = null,
+                content = content,
+                explicitTitle = fields["title"],
+            )
+        }.getOrElse { error ->
+            throw HttpError(400, error.message ?: "创建文章失败")
+        }
+
+        val body = buildString {
+            append("""{"id":""").append(imported.id)
+            append(""","title":""").append(jsonString(imported.title))
+            append(""","sentences":""").append(imported.sentenceCount)
+            append(""","translated":""").append(imported.translatedCount)
+            append(""","translationFailed":""").append(imported.translationFailed)
+            append('}')
         }
         return json(200, body)
     }

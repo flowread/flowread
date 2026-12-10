@@ -103,6 +103,19 @@ object RemoteAdminPage {
   .drop input { display: none; }
   .drop strong { color: var(--primary); }
   .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+  .field {
+    width: 100%; border: 1px solid var(--line); border-radius: 12px;
+    padding: 11px 13px; font: inherit; color: var(--text);
+    background: #fbfdfc;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .field:focus {
+    outline: none; border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(18, 102, 90, .12);
+  }
+  .field + .field { margin-top: 10px; }
+  textarea.field { min-height: 148px; resize: vertical; line-height: 1.6; }
+  .field::placeholder { color: #9aa8a4; }
   .list { display: grid; gap: 8px; }
   .item {
     display: flex; align-items: center; gap: 12px;
@@ -163,6 +176,22 @@ object RemoteAdminPage {
 
   <section class="card">
     <div class="card-head">
+      <h2>创建文章</h2>
+      <span class="grow"></span>
+      <span class="muted">粘贴正文，自动分句并逐句翻译</span>
+    </div>
+    <input id="createTitle" class="field" type="text" maxlength="64"
+      placeholder="标题（可选，默认取正文第一句）">
+    <textarea id="createContent" class="field" rows="7"
+      placeholder="粘贴英文文章正文，例如段落、新闻或演讲稿…"></textarea>
+    <div class="row">
+      <button id="create" disabled>创建文章</button>
+      <span id="createStatus" class="muted"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
       <h2>文章库<span id="count" class="pill">0</span></h2>
       <span class="grow"></span>
       <label class="check"><input type="checkbox" id="all"> 全选</label>
@@ -195,9 +224,24 @@ object RemoteAdminPage {
   var fileInput = document.getElementById("files");
   var fileHint = document.getElementById("fileHint");
   var dropEl = document.getElementById("drop");
+  var createTitleEl = document.getElementById("createTitle");
+  var createContentEl = document.getElementById("createContent");
+  var createEl = document.getElementById("create");
+  var createStatusEl = document.getElementById("createStatus");
 
   function setStatus(text) {
     statusEl.textContent = text || "";
+  }
+
+  function setCreateStatus(text) {
+    createStatusEl.textContent = text || "";
+  }
+
+  function updateCreateUi() {
+    var hasContent = createContentEl.value.trim().length > 0;
+    createEl.disabled = state.busy || !hasContent;
+    createTitleEl.disabled = state.busy;
+    createContentEl.disabled = state.busy;
   }
 
   function formatDate(ms) {
@@ -347,6 +391,56 @@ object RemoteAdminPage {
     }
   });
 
+  createContentEl.addEventListener("input", updateCreateUi);
+
+  createEl.addEventListener("click", function () {
+    if (state.busy) return;
+    var content = createContentEl.value;
+    if (!content.trim()) return;
+
+    state.busy = true;
+    setCreateStatus("正在分句并翻译，请稍候…");
+    updateCreateUi();
+    updateSelectionUi();
+
+    var form = new URLSearchParams();
+    form.set("title", createTitleEl.value);
+    form.set("content", content);
+
+    fetch("api/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+      body: form.toString()
+    })
+      .then(function (response) {
+        return response.json()
+          .catch(function () { return {}; })
+          .then(function (data) {
+            if (!response.ok) {
+              throw new Error(data.error || ("创建失败 (" + response.status + ")"));
+            }
+            return data;
+          });
+      })
+      .then(function (data) {
+        var text = "已创建《" + data.title + "》，共 " + data.sentences + " 句";
+        if (data.translationFailed) text += "（部分译文生成失败，可在手机里补全）";
+        setCreateStatus(text);
+        createTitleEl.value = "";
+        createContentEl.value = "";
+        return load();
+      })
+      .catch(function (error) {
+        setCreateStatus(error.message || "创建失败");
+      })
+      .finally(function () {
+        state.busy = false;
+        updateCreateUi();
+        updateSelectionUi();
+        uploadEl.disabled = !(fileInput.files && fileInput.files.length > 0);
+      });
+  });
+
   uploadEl.addEventListener("click", function () {
     if (state.busy || !fileInput.files || fileInput.files.length === 0) return;
     var form = new FormData();
@@ -387,6 +481,7 @@ object RemoteAdminPage {
       });
   });
 
+  updateCreateUi();
   load();
 })();
 </script>

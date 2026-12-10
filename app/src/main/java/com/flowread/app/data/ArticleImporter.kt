@@ -21,12 +21,17 @@ class ArticleImporter(
 ) {
 
     /**
-     * Imports one text. [fileName] is used as the title when it is available.
+     * Imports one text. [explicitTitle] wins when it is not blank, then
+     * [fileName] is used as the title, and the first sentence is the fallback.
      *
      * Translation failures do not abort the import; sentences simply get an
      * empty translation that can be filled in later.
      */
-    suspend fun importText(fileName: String?, content: String): ImportedArticle {
+    suspend fun importText(
+        fileName: String?,
+        content: String,
+        explicitTitle: String? = null,
+    ): ImportedArticle {
         val trimmed = content
             .replace("\r\n", "\n")
             .replace('\r', '\n')
@@ -36,7 +41,9 @@ class ArticleImporter(
         val sentences = SentenceSplitter.split(trimmed)
         require(sentences.isNotEmpty()) { "没有识别到可朗读的句子" }
 
-        val title = titleFromFileName(fileName) ?: deriveTitle(sentences.first())
+        val title = sanitizeTitle(explicitTitle)
+            ?: titleFromFileName(fileName)
+            ?: deriveTitle(sentences.first())
         val drafts = sentences.map { text -> SentenceDraft(text, "") }.toMutableList()
 
         var translated = 0
@@ -80,8 +87,14 @@ class ArticleImporter(
             ?.substringAfterLast('\\')
             ?.substringBeforeLast('.')
             ?.replace('_', ' ')
-            ?.replace(Regex("\\s+"), " ")
+            ?: return null
+        return sanitizeTitle(raw)
+    }
+
+    private fun sanitizeTitle(value: String?): String? {
+        val raw = value
             ?.trim()
+            ?.replace(Regex("\\s+"), " ")
             ?: return null
         if (raw.isBlank()) return null
         return if (raw.length > 64) raw.take(64) + "…" else raw

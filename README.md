@@ -58,7 +58,7 @@
 | **兜底输入** | 识别不准时可手动输入刚读的句子，走同一套评分逻辑 |
 | **整篇完成** | 完成后给出平均准确率、完成句数，可再读整篇 |
 | **图书馆** | 按月分组列表、月历视图、已读标记、编辑与删除；多选后一次删除多篇；按创建时间排序 |
-| **远程管理** | 设置中开启后在本机监听 8765 端口，同一局域网的浏览器可批量导入 TXT、勾选删除文章；地址自带随机访问密钥 |
+| **远程管理** | 设置中开启后在本机监听 8765 端口，同一局域网的浏览器可批量导入 TXT、粘贴正文创建文章、勾选删除文章；地址自带随机访问密钥 |
 | **足迹统计** | 今日篇数/次数/句数/准确率、连续天数、近 7/30 天曲线、日历、当日明细、文章累计 |
 | **隐私** | 文章与记录全部存本地 Room；翻译在设备上完成；无账号、无云端 |
 
@@ -83,7 +83,7 @@
   <tr>
     <td align="center"><img src="docs/images/home-multi-select.jpg" width="230" /><br/><sub><b>批量删除</b> · 多选文章一次清理</sub></td>
     <td align="center"><img src="docs/images/remote-settings.jpg" width="230" /><br/><sub><b>远程管理</b> · 局域网地址与密钥</sub></td>
-    <td align="center"><img src="docs/images/remote-admin.jpg" width="230" /><br/><sub><b>电脑端</b> · 浏览器批量管理</sub></td>
+    <td align="center"><img src="docs/images/remote-admin.jpg" width="230" /><br/><sub><b>电脑端</b> · 导入、创建与删除</sub></td>
   </tr>
 </table>
 
@@ -143,7 +143,10 @@ TXT 可以一篇篇导入，也可以一次放进来一批：
 
 1. 在「设置 → 远程管理」打开开关，手机开始监听 `8765` 端口；
 2. 在同一 Wi-Fi 的电脑或平板浏览器里打开设置页显示的地址（地址自带访问密钥）；
-3. 在页面上选择或拖入多个 TXT 批量导入，也可以在文章库里勾选后批量删除。
+3. 在页面上选择或拖入多个 TXT 批量导入；也可以像手机里的导入页一样，
+   在「创建文章」里填标题（可留空，默认取正文第一句）、粘贴正文，
+   由应用自动分句、逐句翻译并保存；
+4. 在文章库里勾选后批量删除，或点单篇的「删除」。
 
 <img src="docs/images/remote-admin.jpg" width="720" alt="远程管理页面" />
 
@@ -199,7 +202,7 @@ TXT 可以一篇篇导入，也可以一次放进来一批：
   老数据默认从第 1 句开始。
 - **无第三方依赖的局域网服务**：`RemoteAdminServer` 直接用 `ServerSocket` 监听 8765 端口，
   自己解析 HTTP 请求、multipart 上传和 JSON；页面是内置的轻量 HTML，
-  通过同源 `fetch` 调用 `/api/articles`、`/api/import`、`/api/delete`，
+  通过同源 `fetch` 调用 `/api/articles`、`/api/import`、`/api/create`、`/api/delete`，
   访问密钥以 HttpOnly Cookie 校验，关闭开关时直接关闭监听套接字。
 - **统一导入管线**：`ArticleImporter` 把「解码 → 分句 → 逐句翻译 → 落库」抽成一条流程，
   编辑页、手机批量导入和远程管理共用；ML Kit 翻译串行执行，避免两个导入同时抢占模型。
