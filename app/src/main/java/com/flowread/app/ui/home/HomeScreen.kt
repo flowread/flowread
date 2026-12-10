@@ -22,15 +22,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +42,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -57,9 +62,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.flowread.app.ui.components.MonthCalendar
@@ -88,27 +96,121 @@ fun HomeScreen(
     var calendarMonthText by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     var selectedDateText by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<ArticleItem?>(null) }
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
+    val batch by viewModel.batchImport.collectAsStateWithLifecycle()
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importUris(uris)
+    }
+
+    LaunchedEffect(tab) {
+        selecting = false
+        selectedIds = emptySet()
+    }
+    LaunchedEffect(state.items) {
+        val available = state.items.mapTo(mutableSetOf()) { it.id }
+        selectedIds = selectedIds.intersect(available)
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = "流水听读",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "逐句听读 · 跟读评分",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (selecting) {
+                        Column {
+                            Text(
+                                text = "已选 ${selectedIds.size} 项",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "共 ${state.items.size} 篇 · 点文章可勾选",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Column {
+                            Text(
+                                text = "流水听读",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "逐句听读 · 跟读评分",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    if (selecting) {
+                        IconButton(
+                            onClick = {
+                                selecting = false
+                                selectedIds = emptySet()
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "退出多选")
+                        }
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "设置")
+                    if (selecting) {
+                        TextButton(
+                            onClick = {
+                                selectedIds = if (
+                                    state.items.isNotEmpty() &&
+                                    selectedIds.size == state.items.size
+                                ) {
+                                    emptySet()
+                                } else {
+                                    state.items.mapTo(mutableSetOf()) { it.id }
+                                }
+                            },
+                        ) {
+                            Text(
+                                if (state.items.isNotEmpty() && selectedIds.size == state.items.size) {
+                                    "取消全选"
+                                } else {
+                                    "全选"
+                                },
+                            )
+                        }
+                        IconButton(
+                            onClick = { confirmBatchDelete = true },
+                            enabled = selectedIds.isNotEmpty(),
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除所选")
+                        }
+                    } else {
+                        IconButton(
+                            onClick = {
+                                importLauncher.launch(
+                                    arrayOf("text/plain", "application/octet-stream"),
+                                )
+                            },
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = "批量导入 TXT")
+                        }
+                        if (tab == HomeTab.ARTICLES && state.items.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    selectedIds = emptySet()
+                                    selecting = true
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Checklist, contentDescription = "多选文章")
+                            }
+                        }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "设置")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -117,7 +219,7 @@ fun HomeScreen(
             )
         },
         floatingActionButton = {
-            if (tab != HomeTab.STATS) {
+            if (tab != HomeTab.STATS && !selecting) {
                 ExtendedFloatingActionButton(
                     onClick = onCreateArticle,
                     icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
@@ -218,6 +320,15 @@ fun HomeScreen(
                         onOpenReader = onOpenReader,
                         onEditArticle = onEditArticle,
                         onDelete = { pendingDelete = it },
+                        selectionMode = selecting,
+                        selectedIds = selectedIds,
+                        onToggleSelect = { id ->
+                            selectedIds = if (id in selectedIds) {
+                                selectedIds - id
+                            } else {
+                                selectedIds + id
+                            }
+                        },
                     )
                 }
             }
@@ -246,6 +357,95 @@ fun HomeScreen(
             },
         )
     }
+
+    if (confirmBatchDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmBatchDelete = false },
+            title = { Text("批量删除") },
+            text = {
+                Text("确定删除选中的 ${selectedIds.size} 篇文章吗？删除后无法恢复。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteArticles(selectedIds)
+                        selectedIds = emptySet()
+                        selecting = false
+                        confirmBatchDelete = false
+                    },
+                ) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBatchDelete = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
+    batch?.let { task ->
+        BatchImportDialog(
+            task = task,
+            onDismiss = viewModel::dismissBatchImport,
+        )
+    }
+}
+
+@Composable
+private fun BatchImportDialog(
+    task: BatchImportUi,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = {
+            if (!task.running) onDismiss()
+        },
+        title = { Text(if (task.running) "批量导入中" else "批量导入完成") },
+        text = {
+            Column {
+                if (task.running) {
+                    Text("正在处理 ${task.done + 1}/${task.total}：${task.current}")
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = {
+                            task.done.toFloat() / task.total.coerceAtLeast(1)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "会逐句生成中文译文，文件较多时需要一点时间。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = buildString {
+                            append("成功导入 ${task.imported} 篇")
+                            if (task.failed > 0) append("，失败 ${task.failed} 篇")
+                        },
+                    )
+                    if (task.errors.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = task.errors.take(5).joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!task.running) {
+                TextButton(onClick = onDismiss) {
+                    Text("完成")
+                }
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -255,6 +455,9 @@ private fun MonthlyListContent(
     onOpenReader: (Long) -> Unit,
     onEditArticle: (Long) -> Unit,
     onDelete: (ArticleItem) -> Unit,
+    selectionMode: Boolean,
+    selectedIds: Set<Long>,
+    onToggleSelect: (Long) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -289,6 +492,9 @@ private fun MonthlyListContent(
                     onOpen = { onOpenReader(item.id) },
                     onEdit = { onEditArticle(item.id) },
                     onDelete = { onDelete(item) },
+                    selectionMode = selectionMode,
+                    selected = item.id in selectedIds,
+                    onToggleSelected = { onToggleSelect(item.id) },
                 )
             }
         }
@@ -396,6 +602,9 @@ private fun CalendarContent(
                     onOpen = { onOpenReader(item.id) },
                     onEdit = { onEditArticle(item.id) },
                     onDelete = { onDelete(item) },
+                    selectionMode = false,
+                    selected = false,
+                    onToggleSelected = {},
                 )
             }
         }
@@ -424,6 +633,9 @@ private fun ArticleCard(
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onToggleSelected: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val date = item.createdAt.toLocalDate()
@@ -432,13 +644,28 @@ private fun ArticleCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onOpen),
+            .clickable {
+                if (selectionMode) onToggleSelected() else onOpen()
+            },
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selectionMode && selected) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 14.dp)) {
             Row(verticalAlignment = Alignment.Top) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onToggleSelected() },
+                        modifier = Modifier.padding(top = 2.dp, end = 4.dp),
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.title,
@@ -456,36 +683,38 @@ private fun ArticleCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Box {
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "更多")
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("编辑") },
-                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onEdit()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("删除", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.DeleteOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete()
-                            },
-                        )
+                if (!selectionMode) {
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "更多")
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("编辑") },
+                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEdit()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDelete()
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -503,18 +732,30 @@ private fun ArticleCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.weight(1f))
-                FilledTonalButton(
-                    onClick = onOpen,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                    modifier = Modifier.height(36.dp),
-                ) {
-                    Icon(
-                        Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                if (!selectionMode) {
+                    FilledTonalButton(
+                        onClick = onOpen,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(36.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("跟读")
+                    }
+                } else {
+                    Text(
+                        text = if (selected) "已选择" else "点击选择",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Text("跟读")
                 }
             }
         }

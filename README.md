@@ -8,6 +8,7 @@
 
 导入一篇文章，逐句听标准发音，再开口跟读——读对的词变绿，读错的词变红，
 准确率实时算出来；每天读了多少、读得怎么样，都沉淀成你的「足迹」。
+电脑上的 TXT 也能批量导入：手机可以直接多选文件，或在同一 Wi-Fi 下用浏览器远程管理。
 
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
@@ -26,6 +27,7 @@
 - [界面速览](#界面速览)
 - [一次跟读的完整流程](#一次跟读的完整流程)
 - [续读与跳句](#续读与跳句)
+- [批量导入与远程管理](#批量导入与远程管理)
 - [评分是怎么算的](#评分是怎么算的)
 - [阅读足迹](#阅读足迹)
 - [工程实现](#工程实现)
@@ -42,7 +44,8 @@
 
 | 模块 | 能力 |
 | --- | --- |
-| **导入** | 从文件选择 `.txt`，或直接粘贴文本；标题可自动取正文首行 |
+| **导入** | 从文件选择 `.txt`，或直接粘贴文本；支持一次选择多个 TXT 批量导入；标题可自动取正文首行 |
+| **文本编码** | 自动识别 UTF-8（含 BOM）、UTF-16 与 GBK/GB18030，老中文 TXT 不乱码 |
 | **自动分句** | 识别 `Dr.`、`U.S.`、`3.14` 等缩写与小数，空行分段；中英文句号、问号、感叹号、分号断句，逗号与顿号保留 |
 | **中英对照** | ML Kit 端上翻译，逐句生成中文译文，可手动修改 |
 | **标准发音** | Android 系统 TTS，美式英语，支持 0.6×–1.4× 语速 |
@@ -54,7 +57,8 @@
 | **逐词评分** | 目标句与识别结果做 LCS 对齐，逐词标绿/标红，给出准确率与读对词数 |
 | **兜底输入** | 识别不准时可手动输入刚读的句子，走同一套评分逻辑 |
 | **整篇完成** | 完成后给出平均准确率、完成句数，可再读整篇 |
-| **图书馆** | 按月分组列表、月历视图、已读标记、编辑与删除；按创建时间排序 |
+| **图书馆** | 按月分组列表、月历视图、已读标记、编辑与删除；多选后一次删除多篇；按创建时间排序 |
+| **远程管理** | 设置中开启后在本机监听 8765 端口，同一局域网的浏览器可批量导入 TXT、勾选删除文章；地址自带随机访问密钥 |
 | **足迹统计** | 今日篇数/次数/句数/准确率、连续天数、近 7/30 天曲线、日历、当日明细、文章累计 |
 | **隐私** | 文章与记录全部存本地 Room；翻译在设备上完成；无账号、无云端 |
 
@@ -75,6 +79,11 @@
     <td align="center"><img src="docs/images/done.jpg" width="230" /><br/><sub><b>完成</b> · 整篇平均准确率</sub></td>
     <td align="center"><img src="docs/images/import.jpg" width="230" /><br/><sub><b>导入</b> · 文件或粘贴，自动翻译</sub></td>
     <td align="center"><img src="docs/images/settings.jpg" width="230" /><br/><sub><b>设置</b> · 自动开麦、语速、语音服务</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/home-multi-select.jpg" width="230" /><br/><sub><b>批量删除</b> · 多选文章一次清理</sub></td>
+    <td align="center"><img src="docs/images/remote-settings.jpg" width="230" /><br/><sub><b>远程管理</b> · 局域网地址与密钥</sub></td>
+    <td align="center"><img src="docs/images/remote-admin.jpg" width="230" /><br/><sub><b>电脑端</b> · 浏览器批量管理</sub></td>
   </tr>
 </table>
 
@@ -118,6 +127,29 @@ flowchart LR
 - 点顶部的「第 N 句」或列表图标打开句子面板，当前句会高亮并自动滚动到可见位置；
 - 输入任意序号（比如 `1536`）点「跳转」，或直接点列表里的句子，就会从该句重新朗读；
 - 文章被编辑、句子变少时，旧位置会自动校正到有效范围，不会越界。
+
+## 批量导入与远程管理
+
+<img src="docs/images/remote-settings.jpg" width="280" align="right" />
+
+TXT 可以一篇篇导入，也可以一次放进来一批：
+
+- **手机批量导入**：首页右上角的「批量导入 TXT」按钮可一次选择多个文件，
+  应用逐个解码、分句、逐句翻译并保存，导入过程中显示进度、成功与失败数量；
+- **手机批量删除**：点「多选文章」进入多选模式，可全选或逐篇勾选，
+  确认后一次删除多篇，删除前会二次确认。
+
+文件放在电脑上时，不需要数据线：
+
+1. 在「设置 → 远程管理」打开开关，手机开始监听 `8765` 端口；
+2. 在同一 Wi-Fi 的电脑或平板浏览器里打开设置页显示的地址（地址自带访问密钥）；
+3. 在页面上选择或拖入多个 TXT 批量导入，也可以在文章库里勾选后批量删除。
+
+<img src="docs/images/remote-admin.jpg" width="720" alt="远程管理页面" />
+
+远程管理只在开关打开时运行：关闭开关会立即停止监听，App 被系统清理后也会停止。
+首次开启时生成随机访问密钥，页面加载后写入 HttpOnly Cookie，之后的接口请求都要求该密钥；
+建议只在可信的家庭或办公网络中使用。
 
 ## 评分是怎么算的
 
@@ -165,6 +197,13 @@ flowchart LR
 - **续读定位**：文章表新增 `lastPosition`，跳句、评分、离开页面与切到后台时都会串行写入；
   再次打开时用 `resumeIndex` 校正到有效句号（文章被编辑变短也不会越界），数据库升级到 v3，
   老数据默认从第 1 句开始。
+- **无第三方依赖的局域网服务**：`RemoteAdminServer` 直接用 `ServerSocket` 监听 8765 端口，
+  自己解析 HTTP 请求、multipart 上传和 JSON；页面是内置的轻量 HTML，
+  通过同源 `fetch` 调用 `/api/articles`、`/api/import`、`/api/delete`，
+  访问密钥以 HttpOnly Cookie 校验，关闭开关时直接关闭监听套接字。
+- **统一导入管线**：`ArticleImporter` 把「解码 → 分句 → 逐句翻译 → 落库」抽成一条流程，
+  编辑页、手机批量导入和远程管理共用；ML Kit 翻译串行执行，避免两个导入同时抢占模型。
+  `TextFileDecoder` 优先严格解码 UTF-8，失败再回退 GB18030，并处理 UTF-8/UTF-16 BOM。
 - **端上翻译**：ML Kit Translate 首次使用时下载约 30MB 模型，之后离线可用；译文逐句落库。
 - **数据库迁移**：Room v2，`MIGRATION_1_2` 建 `reading_sessions` 表；文章删除级联清理句子。
 - **系统能力适配**：Android 11+ 包可见性要求在 manifest 中声明 TTS / RecognitionService 查询；
@@ -180,6 +219,7 @@ flowchart LR
 | 语音合成 | Android `TextToSpeech`（系统引擎，建议安装 Google 文字转语音） |
 | 语音识别 | Android `SpeechRecognizer`（通常由 Google 语音服务提供） |
 | 翻译 | ML Kit Translate 17.0.3（端上） |
+| 远程管理 | 内置 `ServerSocket` HTTP 服务与 HTML 页面（无第三方依赖） |
 | 构建 | AGP 8.7.3 · Gradle · JDK 17 |
 | 兼容性 | minSdk 26（Android 8.0）· targetSdk 35 |
 
@@ -190,10 +230,12 @@ app/src/main/java/com/flowread/app/
 ├── data/
 │   ├── db/                 # Room 实体、DAO、数据库与迁移
 │   ├── ArticleRepository.kt
+│   ├── ArticleImporter.kt   # 解码 → 分句 → 翻译 → 落库
 │   ├── ReadingStatsRepository.kt
 │   └── SettingsRepository.kt
 ├── domain/
 │   ├── SentenceSplitter.kt # 英文分句
+│   ├── TextFileDecoder.kt  # UTF-8 / UTF-16 / GB18030 解码
 │   ├── TextComparer.kt     # LCS 逐词对齐与准确率
 │   ├── SilenceTracker.kt   # 停顿 5 秒才结束录音
 │   ├── TranscriptMerger.kt # 续听时拼接多段识别结果
@@ -202,6 +244,7 @@ app/src/main/java/com/flowread/app/
 │   └── AppSettings.kt
 ├── speech/                 # TTS / ASR 封装
 ├── translate/              # ML Kit 翻译
+├── remote/                 # 局域网管理服务与内置网页
 ├── ui/
 │   ├── home/               # 列表 / 日历 / 足迹
 │   ├── reader/             # 听读、跟读、评分、完成页
@@ -243,13 +286,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - `SilenceTrackerTest` + `TranscriptMergerTest`：停顿计时、连续朗读不中断、多段识别拼接、
   同一句被重复识别时只保留一次；
 - `ReadingProgressTest`：续读位置保留、越界校正与空文章兜底；
-- `ReadingStatsTest`：今日/7 天/30 天聚合、连续天数、按日分组。
+- `ReadingStatsTest`：今日/7 天/30 天聚合、连续天数、按日分组；
+- `TextFileDecoderTest`：UTF-8、BOM、GB18030 与 UTF-16 解码。
 
 ```bash
 ./gradlew :app:testDebugUnitTest
 ```
 
-当前共 **50** 个用例，全部通过。
+当前共 **54** 个用例，全部通过。
 
 ## 宣传片
 
@@ -276,7 +320,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## 版本记录
 
-当前版本 **v0.2.0**。完整的版本差异与新功能说明见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **v0.3.0**。完整的版本差异与新功能说明见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 许可证
 

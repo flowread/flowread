@@ -1,18 +1,27 @@
 package com.flowread.app.ui.home
 
 import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.flowread.app.articleImporter
 import com.flowread.app.articleRepository
 import com.flowread.app.data.SentenceDraft
 import com.flowread.app.data.db.ArticleListRow
+import com.flowread.app.domain.TextFileDecoder
 import com.flowread.app.util.toLocalDate
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ArticleItem(
     val id: Long,
@@ -37,9 +46,23 @@ data class HomeUiState(
     val countsByDate: Map<LocalDate, Int> = emptyMap(),
 )
 
+data class BatchImportUi(
+    val running: Boolean = true,
+    val done: Int = 0,
+    val total: Int = 0,
+    val current: String = "",
+    val imported: Int = 0,
+    val failed: Int = 0,
+    val errors: List<String> = emptyList(),
+)
+
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = application.articleRepository
+    private val importer = application.articleImporter
+
+    private val _batchImport = MutableStateFlow<BatchImportUi?>(null)
+    val batchImport = _batchImport.asStateFlow()
 
     val state = repository.observeRows()
         .map { rows ->
@@ -64,6 +87,80 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             repository.deleteArticle(articleId)
         }
     }
+
+    fun deleteArticles(articleIds: Collection<Long>) {
+        if (articleIds.isEmpty()) return
+        viewModelScope.launch {
+            articleIds.forEach { id -> runCatching { repository.deleteArticle(id) } }
+        }
+    }
+
+    /** Imports several picked TXT files, reporting progress in [_batchImport]. */
+    fun importUris(uris: List<Uri>) {
+        if (uris.isEmpty() || _batchImport.value?.running == true) return
+        _batchImport.value = BatchImportUi(total = uris.size)
+        viewModelScope.launch {
+            var imported = 0
+            var failed = 0
+            val errors = mutableListOf<String>()
+
+            for ((index, uri) in uris.withIndex()) {
+                val name = withContext(Dispatchers.IO) { queryDisplayName(uri) }
+                    ?: "文件 ${index + 1}"
+                _batchImport.update { current ->
+                    current?.copy(done = index, current = name)
+                }
+                val result = runCatching {
+                    val bytes = withContext(Dispatchers.IO) {
+                        getApplication<Application>().contentResolver
+                            .openInputStream(uri)
+                            ?.use { it.readBytes() }
+                    } ?: error("无法读取文件")
+                    withContext(Dispatchers.Default) {
+                        importer.importText(name, TextFileDecoder.decode(bytes))
+                    }
+                }
+                result.fold(
+                    onSuccess = { imported++ },
+                    onFailure = { error ->
+                        failed++
+                        errors += "$name：${error.message ?: "导入失败"}"
+                    },
+                )
+            }
+
+            _batchImport.update { current ->
+                current?.copy(
+                    running = false,
+                    done = uris.size,
+                    current = "",
+                    imported = imported,
+                    failed = failed,
+                    errors = errors,
+                )
+            }
+        }
+    }
+
+    fun dismissBatchImport() {
+        if (_batchImport.value?.running != true) {
+            _batchImport.value = null
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        getApplication<Application>().contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index < 0) null else cursor.getString(index)
+        }
+    }.getOrNull()
 
     fun addSampleArticle() {
         viewModelScope.launch {

@@ -15,7 +15,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Translate
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.flowread.app.BuildConfig
 import com.flowread.app.speech.TtsEngine
 import java.util.Locale
 
@@ -54,6 +57,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = viewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val remote by viewModel.remoteStatus.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var sliderRate by remember(settings.speechRate) {
         mutableFloatStateOf(settings.speechRate)
@@ -107,6 +111,108 @@ fun SettingsScreen(
                         checked = settings.autoMic,
                         onCheckedChange = viewModel::setAutoMic,
                     )
+                }
+            }
+
+            SettingsCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Rounded.Lan,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "远程管理",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "开启后在本机监听 ${remote.port} 端口，同一局域网的电脑或平板可用浏览器批量导入、删除文章。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.remoteAdmin,
+                        onCheckedChange = viewModel::setRemoteAdmin,
+                    )
+                }
+
+                if (settings.remoteAdmin) {
+                    Spacer(Modifier.height(12.dp))
+                    when {
+                        remote.error != null -> {
+                            Text(
+                                text = remote.error.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+
+                        remote.running -> {
+                            Text(
+                                text = "在同一 Wi-Fi 的浏览器中打开（地址包含访问密钥）：",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (remote.urls.isEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "未检测到局域网地址，请先连接 Wi-Fi。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            remote.urls.forEach { url ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = url,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            val clipboard = context.getSystemService(
+                                                android.content.Context.CLIPBOARD_SERVICE,
+                                            ) as android.content.ClipboardManager
+                                            clipboard.setPrimaryClip(
+                                                android.content.ClipData.newPlainText("远程管理地址", url),
+                                            )
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "已复制地址",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        },
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ContentCopy,
+                                            contentDescription = "复制地址",
+                                            modifier = Modifier.width(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "只应在可信网络中使用；关闭开关后服务立即停止，App 被系统清理后也会停止。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        else -> {
+                            Text(
+                                text = "正在启动远程管理…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -268,7 +374,7 @@ fun SettingsScreen(
             }
 
             Text(
-                text = "流水听读 1.0.0",
+                text = "流水听读 ${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier

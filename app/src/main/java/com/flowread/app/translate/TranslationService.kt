@@ -7,6 +7,8 @@ import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
@@ -28,16 +30,22 @@ class TranslationService {
     @Volatile
     private var modelReady = false
 
-    suspend fun prepareModel() {
+    // ML Kit's translator is used by the editor, batch import and the remote
+    // server; serialise access so two imports cannot race on the same client.
+    private val mutex = Mutex()
+
+    suspend fun prepareModel() = mutex.withLock { ensureModel() }
+
+    suspend fun translate(text: String): String = mutex.withLock {
+        if (text.isBlank()) return@withLock ""
+        ensureModel()
+        translator.translate(text).awaitTask()
+    }
+
+    private suspend fun ensureModel() {
         if (modelReady) return
         translator.downloadModelIfNeeded().awaitTask()
         modelReady = true
-    }
-
-    suspend fun translate(text: String): String {
-        prepareModel()
-        if (text.isBlank()) return ""
-        return translator.translate(text).awaitTask()
     }
 
     fun close() {

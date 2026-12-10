@@ -15,6 +15,8 @@ SHOTS = [
     ("listen.png", "reader-listen.jpg", 480),
     ("import.png", "import.jpg", 480),
     ("settings.png", "settings.jpg", 480),
+    ("remote-settings.png", "remote-settings.jpg", 480),
+    ("multi-select.png", "home-multi-select.jpg", 480),
     ("../raw/score.jpg", "score.jpg", 480),
     ("../raw/done.jpg", "done.jpg", 480),
 ]
