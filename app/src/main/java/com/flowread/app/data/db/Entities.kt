@@ -49,6 +49,24 @@ data class ArticleWithSentences(
     val sentences: List<SentenceEntity>,
 )
 
+/** Title and resume position only, for opening the reader without the full text. */
+data class ArticleMeta(
+    val id: Long,
+    val title: String,
+    val lastPosition: Int,
+)
+
+data class ReadingArticle(
+    val meta: ArticleMeta,
+    val sentences: List<SentenceEntity>,
+)
+
+/** Title plus text length, so the editor can reject huge articles before loading them. */
+data class ArticleEditorInfo(
+    val title: String,
+    val contentLength: Int,
+)
+
 /**
  * One read-along run of an article. Kept denormalized (title, counts) and
  * without a foreign key so the reading footprint survives article deletion.

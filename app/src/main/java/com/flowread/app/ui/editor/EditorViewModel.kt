@@ -23,6 +23,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Files above these limits skip the text field and are imported in the background. */
+object EditorLimits {
+    const val MAX_BYTES = 400_000L
+    const val MAX_CHARS = 200_000
+}
+
 data class TranslationProgress(
     val done: Int,
     val total: Int,
@@ -34,6 +40,7 @@ data class EditorUiState(
     val loading: Boolean = false,
     val saving: Boolean = false,
     val editing: Boolean = false,
+    val tooLarge: Boolean = false,
     val title: String = "",
     val content: String = "",
     val progress: TranslationProgress? = null,
@@ -66,20 +73,37 @@ class EditorViewModel(
     init {
         if (articleId != null) {
             viewModelScope.launch {
-                val article = repository.getArticle(articleId)
-                if (article == null) {
+                val info = repository.getArticleEditorInfo(articleId)
+                if (info == null) {
                     _state.update {
                         it.copy(loading = false, error = "文章不存在或已被删除")
                     }
                     return@launch
                 }
-                previousTranslations = article.sentences
-                    .associate { sentence -> sentence.text to sentence.translation }
+                val tooLarge = info.contentLength > EditorLimits.MAX_CHARS
+                val article = if (tooLarge) null else repository.getArticle(articleId)
+                if (!tooLarge && article == null) {
+                    _state.update {
+                        it.copy(loading = false, error = "文章不存在或已被删除")
+                    }
+                    return@launch
+                }
+                if (article != null) {
+                    previousTranslations = article.sentences
+                        .associate { sentence -> sentence.text to sentence.translation }
+                }
                 _state.update {
                     it.copy(
                         loading = false,
-                        title = article.article.title,
-                        content = article.article.content,
+                        tooLarge = tooLarge,
+                        title = info.title,
+                        content = article?.article?.content.orEmpty(),
+                        error = if (tooLarge) {
+                            "文章超过 ${EditorLimits.MAX_CHARS} 字符，编辑器无法打开。" +
+                                "请直接阅读，或删除后拆分重新导入。"
+                        } else {
+                            it.error
+                        },
                     )
                 }
                 loaded = true
@@ -92,10 +116,28 @@ class EditorViewModel(
     }
 
     fun onContentChange(value: String) {
+        if (value.length > EditorLimits.MAX_CHARS) {
+            _state.update {
+                it.copy(
+                    error = "内容超过 ${EditorLimits.MAX_CHARS} 字符，" +
+                        "请使用「从文件导入」，大文件会在后台处理。",
+                )
+            }
+            return
+        }
         _state.update { it.copy(content = value, error = null) }
     }
 
     fun onImportedText(text: String, suggestedTitle: String?) {
+        if (text.length > EditorLimits.MAX_CHARS) {
+            _state.update {
+                it.copy(
+                    error = "内容超过 ${EditorLimits.MAX_CHARS} 字符，" +
+                        "请使用「从文件导入」，大文件会在后台处理。",
+                )
+            }
+            return
+        }
         _state.update { current ->
             current.copy(
                 content = text,
@@ -108,6 +150,10 @@ class EditorViewModel(
     fun save() {
         val current = _state.value
         if (current.saving) return
+        if (current.tooLarge) {
+            _state.update { it.copy(error = "文章过长，无法在编辑器中修改。") }
+            return
+        }
         if (!loaded) return
 
         val content = current.content.trim()

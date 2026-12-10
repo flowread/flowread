@@ -82,7 +82,7 @@ fun EditorScreen(
 
             // A multi-megabyte string inside a text field makes Compose run out
             // of memory. Large books go straight to the background importer.
-            if (size != null && size > EDITOR_MAX_BYTES) {
+            if (size != null && size > EditorLimits.MAX_BYTES) {
                 viewModel.importLargeFile(uri, name)
                 return@launch
             }
@@ -101,7 +101,7 @@ fun EditorScreen(
                 Toast.makeText(context, "文件为空", Toast.LENGTH_SHORT).show()
                 return@launch
             }
-            if (text.length > EDITOR_MAX_CHARS) {
+            if (text.length > EditorLimits.MAX_CHARS) {
                 viewModel.importLargeText(text, name)
                 return@launch
             }
@@ -119,12 +119,6 @@ fun EditorScreen(
         onSaved(savedId)
     }
 
-    LaunchedEffect(state.error) {
-        state.error?.let { message ->
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-        }
-    }
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -139,7 +133,7 @@ fun EditorScreen(
                 actions = {
                     TextButton(
                         onClick = viewModel::save,
-                        enabled = !state.saving && !state.loading,
+                        enabled = !state.saving && !state.loading && !state.tooLarge,
                     ) {
                         if (state.saving) {
                             CircularProgressIndicator(
@@ -215,6 +209,10 @@ fun EditorScreen(
                             .orEmpty()
                         if (text.isBlank()) {
                             Toast.makeText(context, "剪贴板里没有文本", Toast.LENGTH_SHORT).show()
+                        } else if (text.length > EditorLimits.MAX_CHARS) {
+                            // Same limit as the text field: a huge paste goes
+                            // through the background importer instead of Compose.
+                            viewModel.importLargeText(text, null)
                         } else {
                             viewModel.onImportedText(text, null)
                             Toast.makeText(context, "已粘贴", Toast.LENGTH_SHORT).show()
@@ -316,7 +314,7 @@ fun EditorScreen(
     if (state.saving && activeProgress != null) {
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("正在导入") },
+            title = { Text(if (state.editing) "正在保存" else "正在导入") },
             text = {
                 Column {
                     Text(
@@ -345,7 +343,3 @@ fun EditorScreen(
         )
     }
 }
-
-/** Above these limits a picked file is imported in the background instead of the text field. */
-private const val EDITOR_MAX_BYTES = 400_000L
-private const val EDITOR_MAX_CHARS = 200_000

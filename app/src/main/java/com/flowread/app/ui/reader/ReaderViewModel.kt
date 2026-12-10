@@ -152,7 +152,7 @@ class ReaderViewModel(
         }
 
         viewModelScope.launch {
-            val article = repository.getArticle(articleId)
+            val article = repository.getReadingArticle(articleId)
             if (article == null) {
                 _state.update {
                     it.copy(
@@ -165,14 +165,13 @@ class ReaderViewModel(
             }
 
             val sentences = article.sentences
-                .sortedBy { it.position }
                 .map { ReaderSentence(id = it.id, text = it.text, translation = it.translation) }
-            val startIndex = resumeIndex(article.article.lastPosition, sentences.size)
+            val startIndex = resumeIndex(article.meta.lastPosition, sentences.size)
 
             _state.update {
                 it.copy(
                     loading = false,
-                    title = article.article.title,
+                    title = article.meta.title,
                     sentences = sentences,
                     index = startIndex,
                 )

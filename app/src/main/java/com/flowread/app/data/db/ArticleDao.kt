@@ -33,6 +33,25 @@ interface ArticleDao {
     @Query("SELECT * FROM articles WHERE id = :id")
     suspend fun getArticleWithSentences(id: Long): ArticleWithSentences?
 
+    @Query("SELECT id, title, lastPosition FROM articles WHERE id = :id")
+    suspend fun getArticleMeta(id: Long): ArticleMeta?
+
+    @Query("SELECT * FROM sentences WHERE articleId = :id ORDER BY position")
+    suspend fun getArticleSentences(id: Long): List<SentenceEntity>
+
+    /**
+     * Reader data without the article body: a large book would otherwise be
+     * read from SQLite into a second full-size string just to show its title.
+     */
+    @Transaction
+    suspend fun getReadingArticle(id: Long): ReadingArticle? {
+        val meta = getArticleMeta(id) ?: return null
+        return ReadingArticle(meta, getArticleSentences(id))
+    }
+
+    @Query("SELECT title, length(content) AS contentLength FROM articles WHERE id = :id")
+    suspend fun getArticleEditorInfo(id: Long): ArticleEditorInfo?
+
     @Insert
     suspend fun insertArticle(article: ArticleEntity): Long
 

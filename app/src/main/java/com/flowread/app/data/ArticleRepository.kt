@@ -3,8 +3,10 @@ package com.flowread.app.data
 import androidx.room.withTransaction
 import com.flowread.app.data.db.AppDatabase
 import com.flowread.app.data.db.ArticleEntity
+import com.flowread.app.data.db.ArticleEditorInfo
 import com.flowread.app.data.db.ArticleListRow
 import com.flowread.app.data.db.ArticleWithSentences
+import com.flowread.app.data.db.ReadingArticle
 import com.flowread.app.data.db.SentenceEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -24,6 +26,14 @@ class ArticleRepository(private val database: AppDatabase) {
 
     suspend fun getArticle(articleId: Long): ArticleWithSentences? =
         dao.getArticleWithSentences(articleId)
+
+    /** Reader payload without the article body; safe for very large books. */
+    suspend fun getReadingArticle(articleId: Long): ReadingArticle? =
+        dao.getReadingArticle(articleId)
+
+    /** Title and text length only; avoids loading a huge body into the editor. */
+    suspend fun getArticleEditorInfo(articleId: Long): ArticleEditorInfo? =
+        dao.getArticleEditorInfo(articleId)
 
     suspend fun saveArticle(
         articleId: Long?,
