@@ -1,0 +1,40 @@
+# ---- Android / Gradle ----
+*.iml
+.gradle/
+.kotlin/
+.idea/
+build/
+/local.properties
+local.properties
+local-init.gradle
+/captures
+.externalNativeBuild/
+.cxx/
+*.log
+*.apk
+*.ap_
+*.dex
+*.class
+*.jks
+*.keystore
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+
+# ---- Promo: generated / temporary ----
+promo/build/
+promo/raw/
+promo/readme_raw/
+promo/assets/
+promo/vo/music.wav
+promo/flowread-promo.mp4
+promo/preview_*.jpg
+promo/vo_test.mp3
+promo/vo_baidu.mp3
+promo/vo_youdao.mp3
+__pycache__/
+*.pyc
+
+# ---- Scratch screenshots in repo root (superseded by docs/images) ----
+/screen-*.png

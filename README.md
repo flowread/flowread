@@ -1,0 +1,247 @@
+<div align="center">
+
+<img src="docs/images/hero.jpg" width="300" alt="流水听读" />
+
+# 流水听读 · FlowRead
+
+**把英文文章，读成自己的声音。**
+
+导入一篇文章，逐句听标准发音，再开口跟读——读对的词变绿，读错的词变红，
+准确率实时算出来；每天读了多少、读得怎么样，都沉淀成你的「足迹」。
+
+![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
+![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
+![Room](https://img.shields.io/badge/Room-2.6.1-6DB33F)
+![ML Kit](https://img.shields.io/badge/ML%20Kit-Translate-FF6F00?logo=google&logoColor=white)
+
+</div>
+
+---
+
+## 目录
+
+- [功能特性](#功能特性)
+- [界面速览](#界面速览)
+- [一次跟读的完整流程](#一次跟读的完整流程)
+- [评分是怎么算的](#评分是怎么算的)
+- [阅读足迹](#阅读足迹)
+- [工程实现](#工程实现)
+- [技术栈](#技术栈)
+- [项目结构](#项目结构)
+- [构建与运行](#构建与运行)
+- [测试](#测试)
+- [宣传片](#宣传片)
+- [Roadmap](#roadmap)
+
+## 功能特性
+
+| 模块 | 能力 |
+| --- | --- |
+| **导入** | 从文件选择 `.txt`，或直接粘贴文本；标题可自动取正文首行 |
+| **自动分句** | 识别 `Dr.`、`U.S.`、`3.14` 等缩写与小数，空行分段，不把一句话切碎 |
+| **中英对照** | ML Kit 端上翻译，逐句生成中文译文，可手动修改 |
+| **标准发音** | Android 系统 TTS，美式英语，支持 0.6×–1.4× 语速 |
+| **自动跟读** | 每句朗读结束自动打开麦克风（可在设置关闭），支持点击话筒立即抢读 |
+| **实时转写** | 系统语音识别返回部分结果，边说边显示识别内容 |
+| **逐词评分** | 目标句与识别结果做 LCS 对齐，逐词标绿/标红，给出准确率与读对词数 |
+| **兜底输入** | 识别不准时可手动输入刚读的句子，走同一套评分逻辑 |
+| **整篇完成** | 完成后给出平均准确率、完成句数，可再读整篇 |
+| **图书馆** | 按月分组列表、月历视图、已读标记、编辑与删除；按创建时间排序 |
+| **足迹统计** | 今日篇数/次数/句数/准确率、连续天数、近 7/30 天曲线、日历、当日明细、文章累计 |
+| **隐私** | 文章与记录全部存本地 Room；翻译在设备上完成；无账号、无云端 |
+
+## 界面速览
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/home-list.jpg" width="230" /><br/><sub><b>按月列表</b> · 文章、句数、已读状态</sub></td>
+    <td align="center"><img src="docs/images/home-calendar.jpg" width="230" /><br/><sub><b>日历</b> · 按日期回看当天文章</sub></td>
+    <td align="center"><img src="docs/images/stats.jpg" width="230" /><br/><sub><b>足迹</b> · 今日数据与进步曲线</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/reader-speak.jpg" width="230" /><br/><sub><b>先听</b> · 标准发音逐句播放</sub></td>
+    <td align="center"><img src="docs/images/reader-listen.jpg" width="230" /><br/><sub><b>再读</b> · 自动开麦、实时聆听</sub></td>
+    <td align="center"><img src="docs/images/score.jpg" width="230" /><br/><sub><b>评分</b> · 读对变绿、读错变红</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/done.jpg" width="230" /><br/><sub><b>完成</b> · 整篇平均准确率</sub></td>
+    <td align="center"><img src="docs/images/import.jpg" width="230" /><br/><sub><b>导入</b> · 文件或粘贴，自动翻译</sub></td>
+    <td align="center"><img src="docs/images/settings.jpg" width="230" /><br/><sub><b>设置</b> · 自动开麦、语速、语音服务</sub></td>
+  </tr>
+</table>
+
+## 一次跟读的完整流程
+
+```mermaid
+flowchart LR
+    A["导入 .txt / 粘贴"] --> B["自动分句"]
+    B --> C["ML Kit 逐句翻译"]
+    C --> D["TTS 朗读当前句"]
+    D --> E["自动开麦 + 实时 ASR"]
+    E --> F["逐词对齐与评分"]
+    F --> G{"还有下一句？"}
+    G -- 是 --> H["下一句 / 重读"]
+    H --> D
+    G -- 否 --> I["完成页：平均准确率"]
+    I --> J["写入 reading_sessions"]
+```
+
+每句都遵循 **听 → 读 → 评** 的循环：
+
+1. **听**：TTS 朗读英文，句子卡片同时展示英文原文与中文译文；
+2. **读**：朗读结束约 200ms 后自动开麦（等待扬声器尾音收干净，避免把自己的声音录进去），
+   屏幕出现「正在聆听」，识别文本实时增长；
+3. **评**：停止录音后逐词比对，命中词绿色、漏读/读错词红色，右侧卡片显示准确率环、
+   读对词数与识别原文；可以「重读」或「下一句」；
+4. 最后一句评分后点击「完成」，得到整篇平均准确率。
+
+> 如果环境嘈杂或口音导致识别失败，可点「识别不准？手动输入」输入刚才读的句子，
+> 同样会逐词着色并计算准确率。
+
+## 评分是怎么算的
+
+<img src="docs/images/score-detail.jpg" width="300" align="right" />
+
+评分不是简单的字符串相等，而是尽量接近「人耳听到的内容」：
+
+1. **归一化**：转小写、去标点；展开缩写（`don't → do not`、`I'm → i am`）、
+   拆分连字符单词（`well-known → well known`）；
+2. **LCS 对齐**：把目标句与识别结果看作词序列，求最长公共子序列，
+   保证词序一致，多读/漏读不会让后面全部错位；
+3. **小容错**：长度不足 5 的词必须完全一致；5–8 个字母允许 1 个编辑距离，
+   9 个字母以上允许 2 个，吸收单复数、连读带来的轻微识别误差；
+4. **准确率**：`读对词数 / 目标词数 × 100%`，四舍五入到整数。
+
+以截图为例：目标句有 8 个词，识别成 `…over the quiet city.`，
+`town` 与 `city` 差异超出容错，被判错——**7 / 8 = 88%**，
+`town` 标红，其余词标绿。
+
+## 阅读足迹
+
+足迹数据来自每次跟读写入的 `reading_sessions`：
+
+- **今日卡片**：篇数、朗读次数、句子数、平均准确率，以及连续打卡天数；
+- **进步曲线**：近 7 天 / 近 30 天切换，可看「朗读篇数」或「平均准确率」；
+- **月历**：有记录的日期打点，颜色按当天平均准确率分级（≥90% / 70–89% / <70%）；
+- **当日明细**：每篇文章的完成句数、读对词数与准确率；
+- **文章累计**：所有文章的累计朗读次数与平均分。
+
+`reading_sessions` 刻意做了反范式（存文章标题、句子与词数统计）且不设外键，
+这样删除文章后，历史足迹仍然保留。
+
+## 工程实现
+
+- **无回声自动开麦**：`UtteranceProgressListener.onDone` 之后轮询 `AudioManager.isMusicActive`，
+  等扬声器真正静音再起麦克风，实测收尾约 200ms，避免 TTS 尾音被 ASR 当成用户朗读。
+- **评分与展示分离**：`TextComparer` 输出带 `matched` 标记的 token 列表，
+  UI 只负责按 token 着色，准确率、满分句判断都由纯函数完成，方便单元测试。
+- **会话写入防竞态**：客户端预生成行 id，写入串行化，避免快速连点「下一句」产生重复会话。
+- **端上翻译**：ML Kit Translate 首次使用时下载约 30MB 模型，之后离线可用；译文逐句落库。
+- **数据库迁移**：Room v2，`MIGRATION_1_2` 建 `reading_sessions` 表；文章删除级联清理句子。
+- **系统能力适配**：Android 11+ 包可见性要求在 manifest 中声明 TTS / RecognitionService 查询；
+  麦克风权限按需申请，未授权时仍可听读。
+
+## 技术栈
+
+| 层 | 选型 |
+| --- | --- |
+| 语言 / UI | Kotlin 2.0.21 · Jetpack Compose（BOM 2024.12.01）· Material 3 |
+| 导航 | Navigation Compose 2.8.5（单 Activity） |
+| 本地存储 | Room 2.6.1（KSP）· DataStore Preferences 1.1.1 |
+| 语音合成 | Android `TextToSpeech`（系统引擎，建议安装 Google 文字转语音） |
+| 语音识别 | Android `SpeechRecognizer`（通常由 Google 语音服务提供） |
+| 翻译 | ML Kit Translate 17.0.3（端上） |
+| 构建 | AGP 8.7.3 · Gradle · JDK 17 |
+| 兼容性 | minSdk 26（Android 8.0）· targetSdk 35 |
+
+## 项目结构
+
+```
+app/src/main/java/com/flowread/app/
+├── data/
+│   ├── db/                 # Room 实体、DAO、数据库与迁移
+│   ├── ArticleRepository.kt
+│   ├── ReadingStatsRepository.kt
+│   └── SettingsRepository.kt
+├── domain/
+│   ├── SentenceSplitter.kt # 英文分句
+│   ├── TextComparer.kt     # LCS 逐词对齐与准确率
+│   ├── ReadingStats.kt     # 今日 / 7 天 / 30 天统计
+│   └── AppSettings.kt
+├── speech/                 # TTS / ASR 封装
+├── translate/              # ML Kit 翻译
+├── ui/
+│   ├── home/               # 列表 / 日历 / 足迹
+│   ├── reader/             # 听读、跟读、评分、完成页
+│   ├── editor/             # 导入与编辑
+│   ├── stats/              # 统计卡片、柱状图、日历
+│   ├── settings/
+│   └── theme/              # 青绿色品牌主题
+└── MainActivity.kt
+
+app/src/test/               # 分句、评分、统计单元测试
+docs/images/                # README 截图
+promo/                      # 宣传片素材、渲染与合成脚本
+```
+
+## 构建与运行
+
+**环境要求**：JDK 17+、Android SDK 35、一台 Android 8.0+ 设备（需要 TTS 与语音识别服务）。
+
+```bash
+# 运行单元测试并打包 Debug APK
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+
+# 安装到已连接设备
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+首次使用建议：
+
+1. 在系统设置中安装 **Google 文字转语音** 的英语语音数据；
+2. 首次保存文章时保持联网，等待 ML Kit 下载约 30MB 翻译模型；
+3. 打开 App → 「导入文章」→ 选择 `.txt` 或粘贴文本 → 保存 → 点「跟读」。
+
+## 测试
+
+纯 Kotlin 单元测试覆盖三块核心逻辑：
+
+- `SentenceSplitterTest`：缩写、小数、引号、段落换行等分句边界；
+- `TextComparerTest`：漏词、多词、缩写展开、拼写容错与准确率；
+- `ReadingStatsTest`：今日/7 天/30 天聚合、连续天数、按日分组。
+
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+当前共 **22** 个用例，全部通过。
+
+## 宣传片
+
+30 秒竖屏宣传片（1080×1920），使用真机录屏 + PIL 合成包装 + ffmpeg 剪辑，
+中文配音与字幕：
+
+[▶ 查看宣传片 `promo/流水听读-宣发视频-竖屏.mp4`](promo/流水听读-宣发视频-竖屏.mp4)
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/promo-intro.jpg" width="200" /><br/><sub>开场</sub></td>
+    <td align="center"><img src="docs/images/promo-score.jpg" width="200" /><br/><sub>逐词评分</sub></td>
+    <td align="center"><img src="docs/images/promo-calendar.jpg" width="200" /><br/><sub>足迹日历</sub></td>
+  </tr>
+</table>
+
+## Roadmap
+
+- [ ] 生词本：一键收藏读错的词，支持复习
+- [ ] 朗读录音回放，与标准发音对比
+- [ ] 数据导出 / 导入备份
+- [ ] 深色模式
+- [ ] 更多目标语言与音色选择
+
+---
+
+<div align="center">
+<sub>流水听读 · 看懂 ≠ 会说，读出来才算学会</sub>
+</div>

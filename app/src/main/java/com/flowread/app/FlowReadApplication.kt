@@ -1,0 +1,30 @@
+package com.flowread.app
+
+import android.app.Application
+import com.flowread.app.data.ArticleRepository
+import com.flowread.app.data.ReadingStatsRepository
+import com.flowread.app.data.SettingsRepository
+import com.flowread.app.translate.TranslationService
+
+class FlowReadApplication : Application() {
+
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+}
+
+val Application.articleRepository: ArticleRepository
+    get() = (this as FlowReadApplication).container.articleRepository
+
+val Application.settingsRepository: SettingsRepository
+    get() = (this as FlowReadApplication).container.settingsRepository
+
+val Application.readingStatsRepository: ReadingStatsRepository
+    get() = (this as FlowReadApplication).container.readingStatsRepository
+
+val Application.translationService: TranslationService
+    get() = (this as FlowReadApplication).container.translationService
