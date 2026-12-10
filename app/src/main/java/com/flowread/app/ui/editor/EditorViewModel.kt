@@ -1,24 +1,33 @@
 package com.flowread.app.ui.editor
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.flowread.app.articleImporter
 import com.flowread.app.articleRepository
+import com.flowread.app.data.ImportProgress
+import com.flowread.app.data.ImportStage
+import com.flowread.app.data.ImportedArticle
 import com.flowread.app.data.SentenceDraft
+import com.flowread.app.data.TextFileReader
 import com.flowread.app.domain.SentenceSplitter
 import com.flowread.app.readingStatsRepository
 import com.flowread.app.translationService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class TranslationProgress(
     val done: Int,
     val total: Int,
     val downloadingModel: Boolean,
+    val label: String = "",
 )
 
 data class EditorUiState(
@@ -41,6 +50,7 @@ class EditorViewModel(
     private val repository = application.articleRepository
     private val statsRepository = application.readingStatsRepository
     private val translation = application.translationService
+    private val importer = application.articleImporter
 
     private val _state = MutableStateFlow(
         EditorUiState(
@@ -215,6 +225,145 @@ class EditorViewModel(
             }
         }
     }
+
+    /**
+     * Large files never enter the editor text field. The file is read and
+     * imported in the background, then the reader opens the saved article.
+     */
+    fun importLargeFile(uri: Uri, fileName: String?) {
+        if (!canImportLargeFile()) return
+        beginImport()
+        viewModelScope.launch {
+            val result = runCatching {
+                val text = withContext(Dispatchers.IO) {
+                    TextFileReader.read(getApplication(), uri) { progress ->
+                        val percent = if (progress.totalBytes > 0) {
+                            (progress.bytesRead * 100 / progress.totalBytes).toInt()
+                        } else {
+                            -1
+                        }
+                        _state.update {
+                            it.copy(
+                                progress = TranslationProgress(
+                                    done = 0,
+                                    total = 0,
+                                    downloadingModel = false,
+                                    label = if (percent >= 0) "正在读取文件 $percent%" else "正在读取文件…",
+                                ),
+                            )
+                        }
+                    }
+                }
+                withContext(Dispatchers.Default) {
+                    importer.importText(
+                        fileName = fileName,
+                        content = text,
+                        explicitTitle = _state.value.title,
+                    ) { progress ->
+                        _state.update { it.copy(progress = progress.toTranslationProgress()) }
+                    }
+                }
+            }
+            finishImport(result)
+        }
+    }
+
+    /** Same as [importLargeFile], when the text has already been read. */
+    fun importLargeText(text: String, fileName: String?) {
+        if (!canImportLargeFile()) return
+        beginImport()
+        viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.Default) {
+                    importer.importText(
+                        fileName = fileName,
+                        content = text,
+                        explicitTitle = _state.value.title,
+                    ) { progress ->
+                        _state.update { it.copy(progress = progress.toTranslationProgress()) }
+                    }
+                }
+            }
+            finishImport(result)
+        }
+    }
+
+    private fun canImportLargeFile(): Boolean {
+        if (_state.value.saving) return false
+        if (articleId != null) {
+            _state.update {
+                it.copy(error = "文章较大，无法在编辑器中打开。请返回首页使用「批量导入 TXT」。")
+            }
+            return false
+        }
+        return true
+    }
+
+    private fun beginImport() {
+        _state.update {
+            it.copy(
+                saving = true,
+                error = null,
+                progress = TranslationProgress(
+                    done = 0,
+                    total = 0,
+                    downloadingModel = false,
+                    label = "准备导入…",
+                ),
+                savedArticleId = null,
+                savedWarning = null,
+            )
+        }
+    }
+
+    private fun finishImport(result: Result<ImportedArticle>) {
+        result.onSuccess { imported ->
+            _state.update {
+                it.copy(
+                    saving = false,
+                    progress = null,
+                    title = imported.title.ifBlank { it.title },
+                    savedArticleId = imported.id,
+                    savedWarning = when {
+                        imported.translationSkipped > 0 ->
+                            "文章较长，已生成前 ${imported.translatedCount} 句译文，其余可在阅读页点击译文补充"
+
+                        imported.translationFailed ->
+                            "有部分译文生成失败，可在阅读页点击译文补充"
+
+                        else -> null
+                    },
+                )
+            }
+        }.onFailure { error ->
+            _state.update {
+                it.copy(
+                    saving = false,
+                    progress = null,
+                    error = "导入失败：${error.message ?: "未知错误"}",
+                )
+            }
+        }
+    }
+
+    private fun ImportProgress.toTranslationProgress(): TranslationProgress =
+        TranslationProgress(
+            done = done,
+            total = total,
+            downloadingModel = false,
+            label = when (stage) {
+                ImportStage.Reading -> "正在读取文件…"
+                ImportStage.Splitting -> "正在分句…"
+                ImportStage.Translating -> if (total > 0) {
+                    "正在生成译文 $done/$total…"
+                } else {
+                    "正在生成译文…"
+                }
+
+                ImportStage.Saving -> "正在保存…"
+                ImportStage.Done -> "完成"
+            },
+        )
 
     fun consumeSaved() {
         _state.update { it.copy(savedArticleId = null, savedWarning = null) }

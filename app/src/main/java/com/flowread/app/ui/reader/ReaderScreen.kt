@@ -8,12 +8,6 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +40,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Stop
@@ -55,10 +50,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -81,7 +78,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.SpanStyle
@@ -92,7 +88,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
@@ -100,7 +95,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flowread.app.domain.CompareResult
-import com.flowread.app.speech.TtsEngine
 import com.flowread.app.ui.components.KeepScreenOn
 import com.flowread.app.ui.components.MessageBanner
 import com.flowread.app.ui.components.accuracyColor
@@ -179,11 +173,10 @@ fun ReaderScreen(
                     }
                 },
                 actions = {
-                    val canReplay = !state.loading &&
-                        !state.ttsUnavailable &&
+                    val canControl = !state.loading &&
                         state.phase != ReaderPhase.Error &&
                         state.phase != ReaderPhase.Finished
-                    if (canReplay) {
+                    if (canControl) {
                         IconButton(
                             onClick = {
                                 viewModel.pauseForPicker()
@@ -196,12 +189,15 @@ fun ReaderScreen(
                             )
                         }
                         IconButton(
-                            onClick = viewModel::replayCurrent,
-                            enabled = state.phase != ReaderPhase.Speaking,
+                            onClick = {
+                                viewModel.prepareManualInput()
+                                manualDraft = state.partialText
+                                manualInputOpen = true
+                            },
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Rounded.VolumeUp,
-                                contentDescription = "再听一遍",
+                                Icons.Rounded.Keyboard,
+                                contentDescription = "手动输入跟读内容",
                             )
                         }
                     }
@@ -253,16 +249,6 @@ fun ReaderScreen(
                                 Uri.fromParts("package", context.packageName, null),
                             )
                             context.startActivity(intent)
-                        },
-                        onOpenTtsSettings = {
-                            runCatching {
-                                context.startActivity(TtsEngine.voiceDataIntent(context))
-                            }
-                        },
-                        onManualInput = {
-                            viewModel.prepareManualInput()
-                            manualDraft = state.partialText
-                            manualInputOpen = true
                         },
                         onOpenSentenceList = {
                             viewModel.pauseForPicker()
@@ -501,8 +487,6 @@ private fun ReaderContent(
     onNext: () -> Unit,
     onEditTranslation: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenTtsSettings: () -> Unit,
-    onManualInput: () -> Unit,
     onOpenSentenceList: () -> Unit,
 ) {
     val sentence = state.current ?: return
@@ -515,7 +499,7 @@ private fun ReaderContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 14.dp),
     ) {
         LinearProgressIndicator(
             progress = { state.progress },
@@ -525,7 +509,7 @@ private fun ReaderContent(
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
         )
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
@@ -551,7 +535,7 @@ private fun ReaderContent(
             PhaseBadge(state.phase, state.preparingListen)
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
 
         Column(
             modifier = Modifier
@@ -567,54 +551,24 @@ private fun ReaderContent(
                 onEditTranslation = onEditTranslation,
             )
 
-            Spacer(Modifier.height(12.dp))
-
             when (state.phase) {
-                ReaderPhase.Listening -> LiveTranscript(state.partialText)
+                ReaderPhase.Listening -> {
+                    Spacer(Modifier.height(8.dp))
+                    LiveTranscript(state.partialText)
+                }
 
                 ReaderPhase.Result -> {
                     state.result?.let { result ->
+                        Spacer(Modifier.height(8.dp))
                         ResultCard(result = result)
                     }
                 }
 
-                else -> {
-                    Text(
-                        text = when {
-                            state.phase == ReaderPhase.Speaking ->
-                                "正在朗读… 点击话筒可以立即开始跟读"
-
-                            state.preparingListen ->
-                                "准备录音…即将开始，也可以点话筒立即跟读"
-
-                            state.replayOnly -> "已播放完成，点击下方话筒开始跟读"
-                            state.ttsUnavailable -> "无法自动朗读，请看着上面的句子直接跟读"
-                            state.autoMic -> "朗读结束后会自动开始录音"
-                            else -> "点击下方话筒开始跟读"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
-            }
-
-            if (state.ttsUnavailable && state.error == null) {
-                Spacer(Modifier.height(12.dp))
-                MessageBanner(
-                    message = if (state.ttsNeedsVoiceData) {
-                        "未检测到英语语音数据，安装后即可自动朗读；也可以直接点话筒跟读"
-                    } else {
-                        "系统朗读暂不可用，可以直接点话筒跟读"
-                    },
-                    isError = false,
-                    actionLabel = "语音设置",
-                    onAction = onOpenTtsSettings,
-                )
+                else -> Unit
             }
 
             state.error?.let { message ->
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 MessageBanner(
                     message = message,
                     actionLabel = if (message.contains("权限")) "去设置" else null,
@@ -623,23 +577,14 @@ private fun ReaderContent(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
-
-        if (state.phase == ReaderPhase.Result) {
-            ResultActions(
-                isLast = isLast,
-                onRetry = onRetry,
-                onNext = onNext,
-            )
-            Spacer(Modifier.height(16.dp))
-        } else {
-            MicControls(
-                state = state,
-                onMicClick = onMicClick,
-                onManualInput = onManualInput,
-            )
-            Spacer(Modifier.height(14.dp))
-        }
+        BottomControls(
+            state = state,
+            isLast = isLast,
+            green = green,
+            onMicClick = onMicClick,
+            onRetry = onRetry,
+            onNext = onNext,
+        )
     }
 }
 
@@ -685,57 +630,43 @@ private fun SentenceCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Text(
-                text = "ENGLISH",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                letterSpacing = 1.5.sp,
-            )
-            Spacer(Modifier.height(10.dp))
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(
                 text = annotated,
                 style = EnglishReaderStyle,
                 color = neutral,
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onEditTranslation)
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "中文译文",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.tertiary,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = sentence.translation.ifBlank { "点击添加中文译文" },
-                        style = ChineseTranslationStyle,
-                        color = if (sentence.translation.isBlank()) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
+                Text(
+                    text = sentence.translation.ifBlank { "点击添加中文译文" },
+                    style = ChineseTranslationStyle,
+                    color = if (sentence.translation.isBlank()) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.weight(1f),
+                )
                 Icon(
                     Icons.Rounded.Edit,
                     contentDescription = "编辑译文",
                     modifier = Modifier
-                        .padding(top = 18.dp, start = 8.dp)
-                        .size(16.dp),
+                        .padding(start = 6.dp, top = 2.dp)
+                        .size(14.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -747,31 +678,26 @@ private fun SentenceCard(
 private fun LiveTranscript(partialText: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Rounded.GraphicEq,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "正在聆听",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Rounded.GraphicEq,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = partialText.ifBlank { "请朗读上面的英文句子…" },
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.bodyMedium,
                 fontStyle = if (partialText.isBlank()) FontStyle.Normal else FontStyle.Italic,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
@@ -783,35 +709,29 @@ private fun LiveTranscript(partialText: String) {
 private fun ResultCard(result: CompareResult) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AccuracyRing(accuracy = result.accuracy, size = 72.dp)
-            Spacer(Modifier.width(16.dp))
+            AccuracyRing(accuracy = result.accuracy, size = 54.dp, strokeWidth = 5.dp)
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "本句准确率",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "${result.matchedWords} / ${result.totalWords} 个单词读对" +
+                    text = "本句准确率 · ${result.matchedWords}/${result.totalWords} 个单词读对" +
                         if (result.isPerfect) " · 很棒！" else "",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
                 )
                 if (result.recognizedText.isNotBlank() && !result.isPerfect) {
-                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = "识别：${result.recognizedText}",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -848,145 +768,72 @@ private fun AccuracyRing(
 }
 
 @Composable
-private fun ResultActions(
+private fun BottomControls(
+    state: ReaderUiState,
     isLast: Boolean,
+    green: Color,
+    onMicClick: () -> Unit,
     onRetry: () -> Unit,
     onNext: () -> Unit,
 ) {
+    val listening = state.phase == ReaderPhase.Listening
+    // Green marks an active run (reading aloud or recording); grey means idle.
+    val active = listening || state.phase == ReaderPhase.Speaking
+
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        OutlinedButton(
+        FilledTonalIconButton(
             onClick = onRetry,
-            modifier = Modifier
-                .weight(1f)
-                .height(52.dp),
+            enabled = state.phase != ReaderPhase.Speaking,
+            modifier = Modifier.size(44.dp),
         ) {
-            Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("重读")
-        }
-        Button(
-            onClick = onNext,
-            modifier = Modifier
-                .weight(1f)
-                .height(52.dp),
-        ) {
-            Text(if (isLast) "完成" else "下一句")
-            Spacer(Modifier.width(6.dp))
             Icon(
-                if (isLast) Icons.Rounded.CheckCircle else Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
+                Icons.Rounded.Replay,
+                contentDescription = "重读本句",
+                modifier = Modifier.size(22.dp),
             )
         }
-    }
-}
 
-@Composable
-private fun MicControls(
-    state: ReaderUiState,
-    onMicClick: () -> Unit,
-    onManualInput: () -> Unit,
-) {
-    val listening = state.phase == ReaderPhase.Listening
-    val pulse = if (listening) {
-        val transition = rememberInfiniteTransition(label = "mic-pulse")
-        transition.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.22f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900),
-                repeatMode = RepeatMode.Reverse,
+        Spacer(Modifier.width(28.dp))
+
+        FilledIconButton(
+            onClick = onMicClick,
+            modifier = Modifier.size(56.dp),
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = if (active) green else MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ),
-            label = "pulse-scale",
-        ).value
-    } else {
-        1f
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = when (state.phase) {
-                ReaderPhase.Speaking -> "正在朗读"
-                ReaderPhase.Listening -> "正在聆听"
-                else -> when {
-                    state.preparingListen -> "准备录音"
-                    state.ttsUnavailable -> "手动跟读"
-                    state.autoMic -> "自动跟读"
-                    else -> "手动跟读"
-                }
-            },
-            style = MaterialTheme.typography.labelMedium,
-            color = if (listening) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-        )
-        Spacer(Modifier.height(8.dp))
-
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(112.dp)) {
-            if (listening) {
-                Box(
-                    modifier = Modifier
-                        .size(82.dp)
-                        .graphicsLayer {
-                            scaleX = pulse
-                            scaleY = pulse
-                            alpha = 0.18f
-                        }
-                        .background(MaterialTheme.colorScheme.error, CircleShape),
-                )
-            }
-            FloatingActionButton(
-                onClick = onMicClick,
-                modifier = Modifier.size(78.dp),
-                shape = CircleShape,
-                containerColor = if (listening) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-                contentColor = if (listening) {
-                    MaterialTheme.colorScheme.onError
-                } else {
-                    MaterialTheme.colorScheme.onPrimary
-                },
-            ) {
-                Icon(
-                    imageVector = if (listening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = if (listening) "停止录音" else "开始跟读",
-                    modifier = Modifier.size(34.dp),
-                )
-            }
+        ) {
+            Icon(
+                imageVector = if (listening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                contentDescription = if (listening) "停止录音" else "开始跟读",
+                modifier = Modifier.size(26.dp),
+            )
         }
 
-        Text(
-            text = when (state.phase) {
-                ReaderPhase.Listening -> "停顿 5 秒自动比对 · 点击立即结束"
-                ReaderPhase.Speaking -> "点击话筒可立即跟读"
-                else -> when {
-                    state.preparingListen -> "马上开始录音，点话筒可立即开始"
-                    state.replayOnly -> "已播放完成，点击话筒开始跟读"
-                    state.ttsUnavailable -> "点击话筒开始跟读"
-                    state.autoMic -> "朗读结束后自动开始录音"
-                    else -> "点击话筒开始跟读"
-                }
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Spacer(Modifier.width(28.dp))
 
-        TextButton(
-            onClick = onManualInput,
-            modifier = Modifier.padding(top = 2.dp),
+        FilledTonalIconButton(
+            onClick = onNext,
+            modifier = Modifier.size(44.dp),
         ) {
-            Text("识别不准？手动输入")
+            Icon(
+                imageVector = if (isLast) {
+                    Icons.Rounded.CheckCircle
+                } else {
+                    Icons.AutoMirrored.Rounded.ArrowForward
+                },
+                contentDescription = if (isLast) "完成本篇" else "下一句",
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }

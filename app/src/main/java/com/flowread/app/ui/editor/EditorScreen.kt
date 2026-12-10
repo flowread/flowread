@@ -1,9 +1,6 @@
 package com.flowread.app.ui.editor
 
 import android.content.ClipboardManager
-import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -50,8 +48,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flowread.app.data.TextFileReader
 import com.flowread.app.ui.components.MessageBanner
-import java.nio.charset.Charset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,17 +70,41 @@ fun EditorScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val text = withContext(Dispatchers.IO) { readTextFromUri(context, uri) }
-            if (text.isNullOrBlank()) {
-                Toast.makeText(context, "读取文件失败，或文件为空", Toast.LENGTH_SHORT).show()
-                return@launch
+            val (name, size) = withContext(Dispatchers.IO) {
+                TextFileReader.queryDisplayName(context, uri) to
+                    TextFileReader.querySize(context, uri)
             }
-            val name = withContext(Dispatchers.IO) { queryDisplayName(context, uri) }
             val suggestedTitle = name
                 ?.substringBeforeLast('.')
                 ?.replace('_', ' ')
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
+
+            // A multi-megabyte string inside a text field makes Compose run out
+            // of memory. Large books go straight to the background importer.
+            if (size != null && size > EDITOR_MAX_BYTES) {
+                viewModel.importLargeFile(uri, name)
+                return@launch
+            }
+
+            val text = runCatching {
+                withContext(Dispatchers.IO) { TextFileReader.read(context, uri) }
+            }.getOrElse { error ->
+                Toast.makeText(
+                    context,
+                    error.message ?: "读取文件失败",
+                    Toast.LENGTH_LONG,
+                ).show()
+                return@launch
+            }
+            if (text.isBlank()) {
+                Toast.makeText(context, "文件为空", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            if (text.length > EDITOR_MAX_CHARS) {
+                viewModel.importLargeText(text, name)
+                return@launch
+            }
             viewModel.onImportedText(text, suggestedTitle)
             Toast.makeText(context, "已导入 ${text.length} 个字符", Toast.LENGTH_SHORT).show()
         }
@@ -95,6 +117,12 @@ fun EditorScreen(
         }
         viewModel.consumeSaved()
         onSaved(savedId)
+    }
+
+    LaunchedEffect(state.error) {
+        state.error?.let { message ->
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
     }
 
     Scaffold(
@@ -246,10 +274,12 @@ fun EditorScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = if (progress.downloadingModel) {
-                                    "首次使用，正在下载中英翻译模型（约 30 MB）…"
-                                } else {
-                                    "正在生成译文 ${progress.done}/${progress.total}…"
+                                text = when {
+                                    progress.label.isNotBlank() -> progress.label
+                                    progress.downloadingModel ->
+                                        "首次使用，正在下载中英翻译模型（约 30 MB）…"
+
+                                    else -> "正在生成译文 ${progress.done}/${progress.total}…"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                             )
@@ -281,31 +311,41 @@ fun EditorScreen(
             Spacer(Modifier.height(28.dp))
         }
     }
-}
 
-private fun readTextFromUri(context: Context, uri: Uri): String? {
-    return runCatching {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: return@runCatching null
-        val utf8 = String(bytes, Charsets.UTF_8)
-        if (utf8.contains('\uFFFD')) {
-            runCatching { String(bytes, Charset.forName("GBK")) }.getOrDefault(utf8)
-        } else {
-            utf8
-        }
-    }.getOrNull()
-}
+    val activeProgress = state.progress
+    if (state.saving && activeProgress != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("正在导入") },
+            text = {
+                Column {
+                    Text(
+                        text = when {
+                            activeProgress.label.isNotBlank() -> activeProgress.label
+                            activeProgress.downloadingModel ->
+                                "首次使用，正在下载中英翻译模型（约 30 MB）…"
 
-private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
-    context.contentResolver.query(
-        uri,
-        arrayOf(OpenableColumns.DISPLAY_NAME),
-        null,
-        null,
-        null,
-    )?.use { cursor ->
-        if (!cursor.moveToFirst()) return@use null
-        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (index < 0) null else cursor.getString(index)
+                            else -> "正在生成译文 ${activeProgress.done}/${activeProgress.total}…"
+                        },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    if (activeProgress.total > 0 && !activeProgress.downloadingModel) {
+                        LinearProgressIndicator(
+                            progress = {
+                                activeProgress.done.toFloat() / activeProgress.total
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {},
+        )
     }
-}.getOrNull()
+}
+
+/** Above these limits a picked file is imported in the background instead of the text field. */
+private const val EDITOR_MAX_BYTES = 400_000L
+private const val EDITOR_MAX_CHARS = 200_000

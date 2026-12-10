@@ -127,4 +127,16 @@ class SentenceSplitterTest {
     fun ignoresBlankInput() {
         assertEquals(emptyList<String>(), SentenceSplitter.split("   \n\n  "))
     }
+
+    @Test
+    fun normalizesLineEndingsAndRepeatedSpacesInOnePass() {
+        val normalized = SentenceSplitter.normalize(
+            "  First\t\tline. \r\n\r\nSecond\u00A0line.  ",
+        )
+        assertEquals("First line.\n\nSecond line.", normalized)
+        assertEquals(
+            listOf("First line.", "Second line."),
+            SentenceSplitter.splitNormalized(normalized),
+        )
+    }
 }

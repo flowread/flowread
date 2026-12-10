@@ -132,10 +132,10 @@ class RemoteAdminServer(
             append("""{"articles":[""")
             rows.forEachIndexed { index, row ->
                 if (index > 0) append(',')
-                append("""{"id":""").append(row.article.id)
-                append(""","title":""").append(jsonString(row.article.title))
+                append("""{"id":""").append(row.id)
+                append(""","title":""").append(jsonString(row.title))
                 append(""","sentences":""").append(row.sentenceCount)
-                append(""","createdAt":""").append(row.article.createdAt)
+                append(""","createdAt":""").append(row.createdAt)
                 append('}')
             }
             append("]}")
@@ -339,7 +339,7 @@ class RemoteAdminServer(
             .toMap()
 
         val length = headers["content-length"]?.toIntOrNull() ?: 0
-        if (length > MAX_BODY_BYTES) throw HttpError(413, "上传内容过大（上限 32 MB）")
+        if (length > MAX_BODY_BYTES) throw HttpError(413, "上传内容过大（上限 20 MB）")
         val body = ByteArray(length)
         var offset = 0
         while (offset < length) {
@@ -495,7 +495,7 @@ class RemoteAdminServer(
 
     private companion object {
         const val MAX_HEADER_BYTES = 32 * 1024
-        const val MAX_BODY_BYTES = 32 * 1024 * 1024
+        const val MAX_BODY_BYTES = 20 * 1024 * 1024
         const val MAX_FILES = 50
         const val MAX_DELETE_IDS = 1_000
         const val SOCKET_TIMEOUT_MS = 60_000

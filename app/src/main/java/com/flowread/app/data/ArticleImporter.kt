@@ -9,6 +9,22 @@ data class ImportedArticle(
     val sentenceCount: Int,
     val translatedCount: Int,
     val translationFailed: Boolean,
+    /** Sentences left without a translation because the article was very long. */
+    val translationSkipped: Int = 0,
+)
+
+enum class ImportStage {
+    Reading,
+    Splitting,
+    Translating,
+    Saving,
+    Done,
+}
+
+data class ImportProgress(
+    val stage: ImportStage,
+    val done: Int = 0,
+    val total: Int = 0,
 )
 
 /**
@@ -25,20 +41,22 @@ class ArticleImporter(
      * [fileName] is used as the title, and the first sentence is the fallback.
      *
      * Translation failures do not abort the import; sentences simply get an
-     * empty translation that can be filled in later.
+     * empty translation that can be filled in later. Very long books stop
+     * translating after [translationCharBudget] characters so the import stays
+     * bounded instead of translating tens of thousands of sentences.
      */
     suspend fun importText(
         fileName: String?,
         content: String,
         explicitTitle: String? = null,
+        translationCharBudget: Int = DEFAULT_TRANSLATION_CHAR_BUDGET,
+        onProgress: (ImportProgress) -> Unit = {},
     ): ImportedArticle {
-        val trimmed = content
-            .replace("\r\n", "\n")
-            .replace('\r', '\n')
-            .trim()
-        require(trimmed.isNotBlank()) { "文件内容为空" }
+        onProgress(ImportProgress(ImportStage.Splitting))
+        val normalized = SentenceSplitter.normalize(content)
+        require(normalized.isNotBlank()) { "文件内容为空" }
 
-        val sentences = SentenceSplitter.split(trimmed)
+        val sentences = SentenceSplitter.splitNormalized(normalized)
         require(sentences.isNotEmpty()) { "没有识别到可朗读的句子" }
 
         val title = sanitizeTitle(explicitTitle)
@@ -48,9 +66,18 @@ class ArticleImporter(
 
         var translated = 0
         var failed = 0
+        var skipped = 0
+        val total = drafts.size
+        onProgress(ImportProgress(ImportStage.Translating, 0, total))
+
         val modelReady = runCatching { translation.prepareModel() }.isSuccess
         if (modelReady) {
+            var translatedChars = 0
             for (index in drafts.indices) {
+                if (translatedChars >= translationCharBudget) {
+                    skipped = total - index
+                    break
+                }
                 val result = runCatching { translation.translate(drafts[index].text) }
                     .getOrNull()
                     .orEmpty()
@@ -61,23 +88,30 @@ class ArticleImporter(
                     drafts[index] = drafts[index].copy(translation = result)
                     translated++
                 }
+                translatedChars += drafts[index].text.length
+                if (index % 5 == 0 || index == drafts.lastIndex) {
+                    onProgress(ImportProgress(ImportStage.Translating, index + 1, total))
+                }
             }
         } else {
-            failed = drafts.size
+            failed = total
         }
 
+        onProgress(ImportProgress(ImportStage.Saving, total, total))
         val id = repository.saveArticle(
             articleId = null,
             title = title,
-            content = trimmed,
+            content = normalized,
             drafts = drafts,
         )
+        onProgress(ImportProgress(ImportStage.Done, total, total))
         return ImportedArticle(
             id = id,
             title = title,
             sentenceCount = drafts.size,
             translatedCount = translated,
-            translationFailed = failed > 0,
+            translationFailed = failed > 0 || skipped > 0,
+            translationSkipped = skipped,
         )
     }
 
@@ -106,5 +140,9 @@ class ArticleImporter(
             .trim('"', '\'', '“', '”', '’')
             .replace(Regex("\\s+"), " ")
         return if (cleaned.length > 32) cleaned.take(32) + "…" else cleaned
+    }
+
+    private companion object {
+        const val DEFAULT_TRANSLATION_CHAR_BUDGET = 50_000
     }
 }

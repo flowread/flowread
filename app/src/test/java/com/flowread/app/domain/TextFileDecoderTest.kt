@@ -30,4 +30,28 @@ class TextFileDecoderTest {
             "安静的小镇".toByteArray(Charsets.UTF_16LE)
         assertEquals("安静的小镇", TextFileDecoder.decode(bytes))
     }
+
+    @Test
+    fun detectsUtf8WhenProbeCutsAMultiByteCharacter() {
+        val bytes = "安静的小镇".toByteArray(Charsets.UTF_8)
+        // Drop the last byte so the probe ends in the middle of a 3-byte char.
+        val probe = bytes.copyOf(bytes.size - 1)
+        assertEquals(
+            Charsets.UTF_8,
+            TextFileDecoder.detectCharset(
+                bytes = probe,
+                length = probe.size,
+                allowTruncated = true,
+            ).charset,
+        )
+    }
+
+    @Test
+    fun detectsUtf8ForAsciiProbe() {
+        val probe = "Chapter One. It was a bright cold day.".toByteArray(Charsets.US_ASCII)
+        assertEquals(
+            Charsets.UTF_8,
+            TextFileDecoder.detectCharset(probe).charset,
+        )
+    }
 }

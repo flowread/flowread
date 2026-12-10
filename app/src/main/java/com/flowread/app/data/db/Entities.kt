@@ -71,7 +71,17 @@ data class ReadingSessionEntity(
     val averageAccuracy: Int,
 )
 
+/**
+ * Lightweight row for the home list. It deliberately avoids the full article
+ * content so a single large book cannot make the list query allocate tens of
+ * megabytes on every database change.
+ */
 data class ArticleListRow(
-    @Embedded val article: ArticleEntity,
+    val id: Long,
+    val title: String,
+    val preview: String,
+    val createdAt: Long,
+    val lastReadAt: Long?,
+    val readCount: Int,
     val sentenceCount: Int,
 )

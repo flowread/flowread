@@ -70,6 +70,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.flowread.app.data.ImportStage
 import com.flowread.app.ui.components.MonthCalendar
 import com.flowread.app.ui.stats.StatsContent
 import com.flowread.app.util.toChineseLabel
@@ -409,14 +410,28 @@ private fun BatchImportDialog(
                     Text("正在处理 ${task.done + 1}/${task.total}：${task.current}")
                     Spacer(Modifier.height(10.dp))
                     LinearProgressIndicator(
-                        progress = {
-                            task.done.toFloat() / task.total.coerceAtLeast(1)
-                        },
+                        progress = { task.overallFraction },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "会逐句生成中文译文，文件较多时需要一点时间。",
+                        text = when (task.stage) {
+                            ImportStage.Reading -> "正在读取文件…"
+                            ImportStage.Splitting -> "正在分句…"
+                            ImportStage.Translating -> if (task.stageTotal > 0) {
+                                "正在生成译文 ${task.stageDone}/${task.stageTotal}…"
+                            } else {
+                                "正在生成译文…"
+                            }
+
+                            ImportStage.Saving -> "正在保存…"
+                            ImportStage.Done -> "完成"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "大文件会在后台读取和拆分，进度会持续更新。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -427,6 +442,14 @@ private fun BatchImportDialog(
                             if (task.failed > 0) append("，失败 ${task.failed} 篇")
                         },
                     )
+                    if (task.warnings.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = task.warnings.take(3).joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (task.errors.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text(

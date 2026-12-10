@@ -12,7 +12,13 @@ interface ArticleDao {
 
     @Query(
         """
-        SELECT a.*, (SELECT COUNT(*) FROM sentences s WHERE s.articleId = a.id) AS sentenceCount
+        SELECT a.id AS id,
+               a.title AS title,
+               substr(a.content, 1, 200) AS preview,
+               a.createdAt AS createdAt,
+               a.lastReadAt AS lastReadAt,
+               a.readCount AS readCount,
+               (SELECT COUNT(*) FROM sentences s WHERE s.articleId = a.id) AS sentenceCount
         FROM articles a
         ORDER BY a.createdAt DESC
         """,

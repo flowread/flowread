@@ -2,14 +2,14 @@ package com.flowread.app.ui.home
 
 import android.app.Application
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.flowread.app.articleImporter
 import com.flowread.app.articleRepository
+import com.flowread.app.data.ImportStage
 import com.flowread.app.data.SentenceDraft
+import com.flowread.app.data.TextFileReader
 import com.flowread.app.data.db.ArticleListRow
-import com.flowread.app.domain.TextFileDecoder
 import com.flowread.app.util.toLocalDate
 import java.time.LocalDate
 import java.time.YearMonth
@@ -51,10 +51,22 @@ data class BatchImportUi(
     val done: Int = 0,
     val total: Int = 0,
     val current: String = "",
+    val stage: ImportStage = ImportStage.Reading,
+    val stageDone: Int = 0,
+    val stageTotal: Int = 0,
+    /** Progress within the current file, 0..1. */
+    val fileFraction: Float = 0f,
     val imported: Int = 0,
     val failed: Int = 0,
     val errors: List<String> = emptyList(),
-)
+    val warnings: List<String> = emptyList(),
+) {
+    val overallFraction: Float
+        get() {
+            val files = total.coerceAtLeast(1)
+            return ((done + fileFraction) / files).coerceIn(0f, 1f)
+        }
+}
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -103,25 +115,75 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             var imported = 0
             var failed = 0
             val errors = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
+            val app = getApplication<Application>()
 
             for ((index, uri) in uris.withIndex()) {
-                val name = withContext(Dispatchers.IO) { queryDisplayName(uri) }
-                    ?: "文件 ${index + 1}"
+                val name = withContext(Dispatchers.IO) {
+                    TextFileReader.queryDisplayName(app, uri)
+                } ?: "文件 ${index + 1}"
                 _batchImport.update { current ->
-                    current?.copy(done = index, current = name)
+                    current?.copy(
+                        done = index,
+                        current = name,
+                        stage = ImportStage.Reading,
+                        stageDone = 0,
+                        stageTotal = 0,
+                        fileFraction = 0f,
+                    )
                 }
                 val result = runCatching {
-                    val bytes = withContext(Dispatchers.IO) {
-                        getApplication<Application>().contentResolver
-                            .openInputStream(uri)
-                            ?.use { it.readBytes() }
-                    } ?: error("无法读取文件")
+                    val text = withContext(Dispatchers.IO) {
+                        TextFileReader.read(app, uri) { progress ->
+                            val fraction = if (progress.totalBytes > 0) {
+                                progress.bytesRead.toFloat() / progress.totalBytes
+                            } else {
+                                0f
+                            }
+                            _batchImport.update { current ->
+                                current?.copy(
+                                    stage = ImportStage.Reading,
+                                    fileFraction = (fraction * 0.1f).coerceIn(0f, 0.1f),
+                                )
+                            }
+                        }
+                    }
                     withContext(Dispatchers.Default) {
-                        importer.importText(name, TextFileDecoder.decode(bytes))
+                        importer.importText(name, text) { progress ->
+                            val fraction = when (progress.stage) {
+                                ImportStage.Splitting -> 0.12f
+                                ImportStage.Translating -> if (progress.total > 0) {
+                                    0.15f + 0.8f * progress.done / progress.total
+                                } else {
+                                    0.15f
+                                }
+
+                                ImportStage.Saving -> 0.97f
+                                ImportStage.Done -> 1f
+                                ImportStage.Reading -> 0f
+                            }
+                            _batchImport.update { current ->
+                                current?.copy(
+                                    stage = progress.stage,
+                                    stageDone = progress.done,
+                                    stageTotal = progress.total,
+                                    fileFraction = fraction.coerceIn(0f, 1f),
+                                )
+                            }
+                        }
                     }
                 }
                 result.fold(
-                    onSuccess = { imported++ },
+                    onSuccess = { article ->
+                        imported++
+                        when {
+                            article.translationSkipped > 0 -> warnings +=
+                                "$name：文章较长，已翻译前 ${article.translatedCount} 句，其余可在阅读页补充"
+
+                            article.translationFailed -> warnings +=
+                                "$name：部分译文生成失败，可在阅读页补充"
+                        }
+                    },
                     onFailure = { error ->
                         failed++
                         errors += "$name：${error.message ?: "导入失败"}"
@@ -134,9 +196,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     running = false,
                     done = uris.size,
                     current = "",
+                    stage = ImportStage.Done,
+                    fileFraction = 1f,
                     imported = imported,
                     failed = failed,
                     errors = errors,
+                    warnings = warnings,
                 )
             }
         }
@@ -147,20 +212,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             _batchImport.value = null
         }
     }
-
-    private fun queryDisplayName(uri: Uri): String? = runCatching {
-        getApplication<Application>().contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (!cursor.moveToFirst()) return@use null
-            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (index < 0) null else cursor.getString(index)
-        }
-    }.getOrNull()
 
     fun addSampleArticle() {
         viewModelScope.launch {
@@ -174,17 +225,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun ArticleListRow.toItem(): ArticleItem {
-        val compact = article.content
+        val compact = preview
             .replace(Regex("\\s+"), " ")
             .trim()
         return ArticleItem(
-            id = article.id,
-            title = article.title,
+            id = id,
+            title = title,
             preview = compact.take(96),
-            createdAt = article.createdAt,
+            createdAt = createdAt,
             sentenceCount = sentenceCount,
-            readCount = article.readCount,
-            lastReadAt = article.lastReadAt,
+            readCount = readCount,
+            lastReadAt = lastReadAt,
         )
     }
 

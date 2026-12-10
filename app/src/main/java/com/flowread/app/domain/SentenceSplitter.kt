@@ -39,14 +39,49 @@ object SentenceSplitter {
         '」', '』', '》', '〉', '】', '）', '］', '｝',
     )
 
-    fun split(text: String): List<String> {
-        val normalized = text
-            .replace("\r\n", "\n")
-            .replace('\r', '\n')
-            .replace('\u00A0', ' ')
-            .replace(Regex("[\\t ]+"), " ")
-            .trim()
+    /**
+     * Normalizes line endings, non-breaking spaces and repeated spaces in one
+     * pass. Large imports call this once and then [splitNormalized], so the
+     * full text is not copied by a chain of `replace` calls.
+     */
+    fun normalize(text: String): String {
+        if (text.isEmpty()) return text
+        val output = StringBuilder(text.length)
+        var pendingSpace = false
+        var index = 0
+        while (index < text.length) {
+            val char = text[index]
+            when {
+                char == '\r' -> {
+                    if (index + 1 < text.length && text[index + 1] == '\n') index++
+                    output.append('\n')
+                    pendingSpace = false
+                }
 
+                char == '\n' -> {
+                    output.append('\n')
+                    pendingSpace = false
+                }
+
+                char == '\u00A0' || char == '\t' || char == ' ' -> pendingSpace = true
+
+                else -> {
+                    if (pendingSpace && output.isNotEmpty()) output.append(' ')
+                    pendingSpace = false
+                    output.append(char)
+                }
+            }
+            index++
+        }
+        var end = output.length
+        while (end > 0 && output[end - 1].isWhitespace()) end--
+        output.setLength(end)
+        return output.toString()
+    }
+
+    fun split(text: String): List<String> = splitNormalized(normalize(text))
+
+    fun splitNormalized(normalized: String): List<String> {
         if (normalized.isEmpty()) return emptyList()
 
         val sentences = mutableListOf<String>()
@@ -92,9 +127,13 @@ object SentenceSplitter {
                 }
                 if (hasBoundary) {
                     val word = lastWordBefore(current)
-                    val nextNonSpace = paragraph
-                        .substring(next)
-                        .firstOrNull { !it.isWhitespace() }
+                    // Scan in place: taking a substring of the rest of the
+                    // paragraph for every sentence is quadratic on huge books.
+                    var nextIndex = next
+                    while (nextIndex < paragraph.length && paragraph[nextIndex].isWhitespace()) {
+                        nextIndex++
+                    }
+                    val nextNonSpace = paragraph.getOrNull(nextIndex)
                     val nextStartsSentence = nextNonSpace == null || !nextNonSpace.isLowerCase()
                     val isDot = char == '.'
                     val isAbbreviation = isDot && isAbbreviation(word, nextStartsSentence)

@@ -60,14 +60,14 @@ val FlowReadTypography = Typography(
 val EnglishReaderStyle = TextStyle(
     fontFamily = FontFamily.Serif,
     fontWeight = FontWeight.Medium,
-    fontSize = 27.sp,
-    lineHeight = 40.sp,
+    fontSize = 18.sp,
+    lineHeight = 26.sp,
     letterSpacing = 0.1.sp,
 )
 
 val ChineseTranslationStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
     fontWeight = FontWeight.Normal,
-    fontSize = 17.sp,
-    lineHeight = 28.sp,
+    fontSize = 14.sp,
+    lineHeight = 21.sp,
 )
