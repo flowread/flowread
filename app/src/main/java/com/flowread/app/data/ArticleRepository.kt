@@ -45,11 +45,13 @@ class ArticleRepository(private val database: AppDatabase) {
         } else {
             val existing = dao.getArticleWithSentences(articleId)?.article
                 ?: error("文章不存在")
+            val contentChanged = existing.content != content
             dao.updateArticle(
                 existing.copy(
                     title = title,
                     content = content,
                     updatedAt = now,
+                    lastPosition = if (contentChanged) 0 else existing.lastPosition,
                 ),
             )
             dao.deleteSentences(articleId)
@@ -76,4 +78,7 @@ class ArticleRepository(private val database: AppDatabase) {
 
     suspend fun markRead(articleId: Long, time: Long = System.currentTimeMillis()) =
         dao.markRead(articleId, time)
+
+    suspend fun updatePosition(articleId: Long, position: Int) =
+        dao.updatePosition(articleId, position)
 }

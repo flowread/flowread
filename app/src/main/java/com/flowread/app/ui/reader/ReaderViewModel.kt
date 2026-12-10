@@ -13,6 +13,7 @@ import com.flowread.app.domain.CompareResult
 import com.flowread.app.domain.SilenceTracker
 import com.flowread.app.domain.TextComparer
 import com.flowread.app.domain.TranscriptMerger
+import com.flowread.app.domain.resumeIndex
 import com.flowread.app.readingStatsRepository
 import com.flowread.app.settingsRepository
 import com.flowread.app.speech.AsrEngine
@@ -112,6 +113,7 @@ class ReaderViewModel(
     private var sessionRowId: Long? = null
     private var sessionStartedAt = System.currentTimeMillis()
     private var sessionWriteJob: Job? = null
+    private var positionWriteJob: Job? = null
     private var listenWatchdogJob: Job? = null
     private var listenRestartJob: Job? = null
     private var listeningToken = 0
@@ -165,12 +167,14 @@ class ReaderViewModel(
             val sentences = article.sentences
                 .sortedBy { it.position }
                 .map { ReaderSentence(id = it.id, text = it.text, translation = it.translation) }
+            val startIndex = resumeIndex(article.article.lastPosition, sentences.size)
 
             _state.update {
                 it.copy(
                     loading = false,
                     title = article.article.title,
                     sentences = sentences,
+                    index = startIndex,
                 )
             }
             articleReady = true
@@ -246,6 +250,7 @@ class ReaderViewModel(
                 preparingListen = false,
             )
         }
+        persistPosition(snapshot.index)
         speakCurrent()
     }
 
@@ -280,6 +285,30 @@ class ReaderViewModel(
                 preparingListen = false,
             )
         }
+        persistPosition(snapshot.index + 1)
+        speakCurrent()
+    }
+
+    /** Jumps to any sentence and starts reading from there. */
+    fun jumpTo(index: Int) {
+        val snapshot = _state.value
+        if (snapshot.sentences.isEmpty()) return
+        if (snapshot.loading || snapshot.phase == ReaderPhase.Error) return
+        val target = resumeIndex(index, snapshot.sentences.size)
+        autoListenJob?.cancel()
+        cancelListenSession()
+        cancelSpeaking()
+        _state.update {
+            it.copy(
+                index = target,
+                phase = ReaderPhase.Ready,
+                result = null,
+                partialText = "",
+                error = null,
+                preparingListen = false,
+            )
+        }
+        persistPosition(target)
         speakCurrent()
     }
 
@@ -302,7 +331,26 @@ class ReaderViewModel(
                 preparingListen = false,
             )
         }
+        persistPosition(0)
         speakCurrent()
+    }
+
+    /**
+     * Stops speech/recognition while the sentence picker is open, so the mic is
+     * not left running behind the dialog.
+     */
+    fun pauseForPicker() {
+        autoListenJob?.cancel()
+        cancelListenSession()
+        cancelSpeaking()
+        _state.update {
+            val idle = it.phase == ReaderPhase.Speaking || it.phase == ReaderPhase.Listening
+            it.copy(
+                preparingListen = false,
+                phase = if (idle) ReaderPhase.Ready else it.phase,
+                partialText = if (idle) "" else it.partialText,
+            )
+        }
     }
 
     fun updateCurrentTranslation(translation: String) {
@@ -325,6 +373,7 @@ class ReaderViewModel(
         autoListenJob?.cancel()
         cancelListenSession()
         cancelSpeaking()
+        persistPosition(currentResumeIndex())
         val phase = _state.value.phase
         _state.update {
             it.copy(
@@ -792,6 +841,7 @@ class ReaderViewModel(
         }
         markReadOnce()
         persistSession(finished = false)
+        persistPosition(resumeIndexAfterScore(snapshot))
     }
 
     private fun finishSession() {
@@ -816,6 +866,7 @@ class ReaderViewModel(
         }
         markReadOnce()
         persistSession(finished = true)
+        persistPosition(0)
     }
 
     /**
@@ -866,6 +917,35 @@ class ReaderViewModel(
     private fun resetSessionTracking() {
         sessionRowId = null
         sessionStartedAt = System.currentTimeMillis()
+    }
+
+    /**
+     * Remembers where to resume. Writes are chained so a quick sequence of
+     * jumps cannot land in the database out of order.
+     */
+    private fun persistPosition(index: Int) {
+        if (_state.value.sentences.isEmpty()) return
+        val previous = positionWriteJob
+        positionWriteJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            previous?.join()
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { repository.updatePosition(articleId, index.coerceAtLeast(0)) }
+            }
+        }
+    }
+
+    /** After scoring, reading continues with the next sentence. */
+    private fun resumeIndexAfterScore(snapshot: ReaderUiState): Int =
+        resumeIndex(snapshot.index + 1, snapshot.sentences.size)
+
+    private fun currentResumeIndex(): Int {
+        val snapshot = _state.value
+        return when (snapshot.phase) {
+            ReaderPhase.Result -> resumeIndexAfterScore(snapshot)
+            // A finished article starts from the top next time.
+            ReaderPhase.Finished -> 0
+            else -> snapshot.index
+        }
     }
 
     private fun newSessionRowId(): Long =

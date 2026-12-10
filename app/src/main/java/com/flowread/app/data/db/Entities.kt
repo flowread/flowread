@@ -16,6 +16,8 @@ data class ArticleEntity(
     val updatedAt: Long,
     val lastReadAt: Long? = null,
     val readCount: Int = 0,
+    /** Zero-based sentence index the reader should resume from next time. */
+    val lastPosition: Int = 0,
 )
 
 @Entity(

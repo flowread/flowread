@@ -27,9 +27,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -37,7 +41,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Replay
@@ -81,10 +88,13 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -115,6 +125,7 @@ fun ReaderScreen(
     var translationDraft by remember { mutableStateOf("") }
     var manualInputOpen by remember { mutableStateOf(false) }
     var manualDraft by remember { mutableStateOf("") }
+    var sentenceListOpen by remember { mutableStateOf(false) }
 
     KeepScreenOn()
 
@@ -173,6 +184,17 @@ fun ReaderScreen(
                         state.phase != ReaderPhase.Error &&
                         state.phase != ReaderPhase.Finished
                     if (canReplay) {
+                        IconButton(
+                            onClick = {
+                                viewModel.pauseForPicker()
+                                sentenceListOpen = true
+                            },
+                        ) {
+                            Icon(
+                                Icons.Rounded.FormatListNumbered,
+                                contentDescription = "跳到句子",
+                            )
+                        }
                         IconButton(
                             onClick = viewModel::replayCurrent,
                             enabled = state.phase != ReaderPhase.Speaking,
@@ -241,6 +263,10 @@ fun ReaderScreen(
                             viewModel.prepareManualInput()
                             manualDraft = state.partialText
                             manualInputOpen = true
+                        },
+                        onOpenSentenceList = {
+                            viewModel.pauseForPicker()
+                            sentenceListOpen = true
                         },
                     )
                 }
@@ -318,6 +344,153 @@ fun ReaderScreen(
             },
         )
     }
+
+    if (sentenceListOpen) {
+        SentencePickerDialog(
+            sentences = state.sentences,
+            currentIndex = state.index,
+            onSelect = { index ->
+                sentenceListOpen = false
+                viewModel.jumpTo(index)
+            },
+            onDismiss = { sentenceListOpen = false },
+        )
+    }
+}
+
+@Composable
+private fun SentencePickerDialog(
+    sentences: List<ReaderSentence>,
+    currentIndex: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = currentIndex.coerceIn(
+            0,
+            (sentences.size - 1).coerceAtLeast(0),
+        ),
+    )
+    var number by rememberSaveable { mutableStateOf((currentIndex + 1).toString()) }
+    val typed = number.toIntOrNull()
+    val valid = typed != null && typed in 1..sentences.size
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("跳到句子", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "共 ${sentences.size} 句，可输入序号或上下滑动选择",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = number,
+                        onValueChange = { value ->
+                            number = value.filter { it.isDigit() }.take(7)
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("句子序号") },
+                        supportingText = { Text("1 – ${sentences.size}") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Button(
+                        onClick = { typed?.let { onSelect(it - 1) } },
+                        enabled = valid,
+                        modifier = Modifier.height(56.dp),
+                    ) {
+                        Text("跳转")
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider()
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    itemsIndexed(sentences) { index, sentence ->
+                        SentencePickerRow(
+                            index = index,
+                            sentence = sentence,
+                            isCurrent = index == currentIndex,
+                            onClick = { onSelect(index) },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SentencePickerRow(
+    index: Int,
+    sentence: ReaderSentence,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "${index + 1}",
+            modifier = Modifier.width(56.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = if (isCurrent) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = sentence.text,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            sentence.accuracy?.let { accuracy ->
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "本句 $accuracy%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accuracyColor(accuracy),
+                )
+            }
+        }
+        if (isCurrent) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "当前",
+                style = MaterialTheme.typography.labelSmall,
+                color = primary,
+            )
+        }
+    }
 }
 
 @Composable
@@ -330,6 +503,7 @@ private fun ReaderContent(
     onOpenSettings: () -> Unit,
     onOpenTtsSettings: () -> Unit,
     onManualInput: () -> Unit,
+    onOpenSentenceList: () -> Unit,
 ) {
     val sentence = state.current ?: return
     val dark = isSystemInDarkTheme()
@@ -354,11 +528,25 @@ private fun ReaderContent(
         Spacer(Modifier.height(10.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "第 ${state.index + 1} 句 / 共 ${state.sentences.size} 句",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onOpenSentenceList)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = "第 ${state.index + 1} 句 / 共 ${state.sentences.size} 句",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Icon(
+                    Icons.Rounded.ChevronRight,
+                    contentDescription = "跳到句子",
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(Modifier.weight(1f))
             PhaseBadge(state.phase, state.preparingListen)
         }
