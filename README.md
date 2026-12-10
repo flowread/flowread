@@ -14,6 +14,7 @@
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
 ![Room](https://img.shields.io/badge/Room-2.6.1-6DB33F)
 ![ML Kit](https://img.shields.io/badge/ML%20Kit-Translate-FF6F00?logo=google&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-yellow.svg)
 
 </div>
 
@@ -35,6 +36,7 @@
 - [宣传片](#宣传片)
 - [Roadmap](#roadmap)
 - [版本记录](#版本记录)
+- [许可证](#许可证)
 
 ## 功能特性
 
@@ -275,6 +277,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ## 版本记录
 
 当前版本 **v0.2.0**。完整的版本差异与新功能说明见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE) 开源。
 
 ---
 
