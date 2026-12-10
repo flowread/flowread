@@ -780,7 +780,7 @@ private fun MicControls(
 
         Text(
             text = when (state.phase) {
-                ReaderPhase.Listening -> "点击停止并比对"
+                ReaderPhase.Listening -> "停顿 5 秒自动比对 · 点击立即结束"
                 ReaderPhase.Speaking -> "点击话筒可立即跟读"
                 else -> when {
                     state.preparingListen -> "马上开始录音，点话筒可立即开始"

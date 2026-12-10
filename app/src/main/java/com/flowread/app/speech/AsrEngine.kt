@@ -30,6 +30,9 @@ class AsrEngine(private val context: Context) {
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
+    /** True while a recognition session owns the microphone. */
+    val isListening: Boolean get() = started
+
     fun start(newListener: Listener): Boolean {
         if (!isAvailable()) {
             newListener.onError("当前设备没有可用的语音识别服务，请安装或启用 Google 语音服务", ERROR_NO_SERVICE)
@@ -59,15 +62,15 @@ class AsrEngine(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
             putExtra(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                1_200L,
+                SILENCE_TIMEOUT_MS,
             )
             putExtra(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                800L,
+                SILENCE_TIMEOUT_MS,
             )
             putExtra(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                1_000L,
+                MINIMUM_SPEECH_MS,
             )
         }
 
@@ -178,6 +181,21 @@ class AsrEngine(private val context: Context) {
     }
 
     companion object {
+        /**
+         * How long the recognizer waits after the last detected speech before it
+         * finalizes the utterance. The reader may pause to think mid-sentence,
+         * so a short 1s endpoint would truncate real reading. The app enforces
+         * the same window in ReaderViewModel as a second safety net.
+         */
+        const val SILENCE_TIMEOUT_MS = 5_000L
+
+        /**
+         * Some recognizers otherwise close the mic after roughly one second of
+         * silence, truncating a reader who pauses between phrases. Keep the
+         * session alive; the app's watchdog decides when to finalize.
+         */
+        const val MINIMUM_SPEECH_MS = 30_000L
+
         const val ERROR_NO_SERVICE = -100
         const val ERROR_START_FAILED = -101
     }
