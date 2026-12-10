@@ -447,10 +447,13 @@ class ReaderViewModel(
     }
 
     private suspend fun awaitSpeakerIdle() {
-        val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
-        while (audioManager.isMusicActive && android.os.SystemClock.elapsedRealtime() < deadline) {
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        while (audioManager.isMusicActive && SystemClock.elapsedRealtime() < deadline) {
             delay(20)
         }
+        // The recognizer is shared with other audio apps: give the speaker's
+        // last buffer a moment to drain before opening the mic.
+        delay(TTS_TAIL_MS)
     }
 
     private fun startListening() {
@@ -595,11 +598,14 @@ class ReaderViewModel(
         override fun onError(message: String, code: Int) = handleAsrError(token, message, code)
     }
 
-    private fun heardSoFar(tail: String = ""): String =
-        TranscriptMerger.merge(
-            TranscriptMerger.merge(accumulatedTranscript, latestPartial),
-            tail,
+    private fun heardSoFar(tail: String = ""): String {
+        val session = TranscriptMerger.merge(latestPartial, tail)
+        return TranscriptMerger.combine(
+            accumulatedTranscript,
+            session,
+            _state.value.current?.text.orEmpty(),
         )
+    }
 
     private fun handleFinalChunk(token: Int, text: String) {
         if (token != listeningToken || _state.value.phase != ReaderPhase.Listening) return
@@ -908,6 +914,9 @@ class ReaderViewModel(
 
         /** If the recognizer ignores stopListening(), score what we have. */
         const val STOP_FALLBACK_MS = 1_500L
+
+        /** Let the last TTS buffer drain before opening the mic. */
+        const val TTS_TAIL_MS = 350L
     }
 
     class Factory(

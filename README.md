@@ -139,7 +139,8 @@ flowchart LR
 - **停顿 5 秒才结束**：`SilenceTracker` 记录最近一次有效声音（RMS 峰值或部分识别结果），
   应用内看门狗每 200ms 检查一次；只要还在读，截止时间就不断后移，连续安静 5 秒才调用
   `stopListening()` 取回最终文本。部分离线识别引擎会在一两秒停顿后自行收麦，此时应用会自动
-  重开麦克风，并用 `TranscriptMerger` 把多段结果按重叠词拼接，避免半句话被截断。
+  重开麦克风，并用 `TranscriptMerger` 把多段结果按重叠词拼接，避免半句话被截断；如果引擎重开后
+  又把同一句从开头识别了一遍，则只保留更完整的一次，不会把整句显示两遍。
 - **评分与展示分离**：`TextComparer` 输出带 `matched` 标记的 token 列表，
   UI 只负责按 token 着色，准确率、满分句判断都由纯函数完成，方便单元测试。
 - **会话写入防竞态**：客户端预生成行 id，写入串行化，避免快速连点「下一句」产生重复会话。
@@ -217,14 +218,15 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 - `SentenceSplitterTest`：缩写、小数、引号、段落换行等分句边界；
 - `TextComparerTest`：漏词、多词、缩写展开、拼写容错与准确率；
-- `SilenceTrackerTest` + `TranscriptMergerTest`：停顿计时、连续朗读不中断、多段识别拼接；
+- `SilenceTrackerTest` + `TranscriptMergerTest`：停顿计时、连续朗读不中断、多段识别拼接、
+  同一句被重复识别时只保留一次；
 - `ReadingStatsTest`：今日/7 天/30 天聚合、连续天数、按日分组。
 
 ```bash
 ./gradlew :app:testDebugUnitTest
 ```
 
-当前共 **33** 个用例，全部通过。
+当前共 **42** 个用例，全部通过。
 
 ## 宣传片
 
