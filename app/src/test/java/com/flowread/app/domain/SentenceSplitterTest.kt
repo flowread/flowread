@@ -78,6 +78,52 @@ class SentenceSplitterTest {
     }
 
     @Test
+    fun splitsOnSemicolonsButKeepsCommas() {
+        val result = SentenceSplitter.split(
+            "She bought apples, pears and bananas; he bought tea, milk and sugar.",
+        )
+        assertEquals(
+            listOf(
+                "She bought apples, pears and bananas;",
+                "he bought tea, milk and sugar.",
+            ),
+            result,
+        )
+    }
+
+    @Test
+    fun splitsChineseSentencesAndKeepsCommasAndEnumerationCommas() {
+        val result = SentenceSplitter.split(
+            "今天下雨了，我带了伞；天气很冷，但心里很暖。你带伞了吗？带了！那就好。",
+        )
+        assertEquals(
+            listOf(
+                "今天下雨了，我带了伞；",
+                "天气很冷，但心里很暖。",
+                "你带伞了吗？",
+                "带了！",
+                "那就好。",
+            ),
+            result,
+        )
+    }
+
+    @Test
+    fun keepsEnumerationCommasInsideChineseSentence() {
+        val result = SentenceSplitter.split("苹果、香蕉、梨都很好吃。他也喜欢。")
+        assertEquals(listOf("苹果、香蕉、梨都很好吃。", "他也喜欢。"), result)
+    }
+
+    @Test
+    fun splitsMixedChineseAndEnglishPunctuation() {
+        val result = SentenceSplitter.split("Read this! 然后读这句；最后一句？OK.")
+        assertEquals(
+            listOf("Read this!", "然后读这句；", "最后一句？", "OK."),
+            result,
+        )
+    }
+
+    @Test
     fun ignoresBlankInput() {
         assertEquals(emptyList<String>(), SentenceSplitter.split("   \n\n  "))
     }

@@ -1,11 +1,16 @@
 package com.flowread.app.domain
 
 /**
- * Splits imported English articles into speakable sentences.
+ * Splits imported articles into speakable sentences.
  *
  * The splitter deliberately avoids a naive split on ".", because English text is full of
- * abbreviations (Dr., U.S., e.g., 3.14). Blank lines mark paragraph boundaries; single line
- * breaks inside a paragraph are treated as soft wraps.
+ * abbreviations (Dr., U.S., e.g., 3.14). It also keeps commas and enumeration commas
+ * (，,、) inside a sentence, but treats semicolons, exclamation marks, question marks and
+ * full stops — in both English and Chinese forms — as sentence boundaries, so an
+ * imported paragraph becomes shorter, easier-to-read sentences.
+ *
+ * Blank lines mark paragraph boundaries; single line breaks inside a paragraph are
+ * treated as soft wraps.
  */
 object SentenceSplitter {
 
@@ -21,6 +26,18 @@ object SentenceSplitter {
     private val dottedAbbreviation = Regex("^[a-zA-Z](\\.[a-zA-Z])+$")
 
     private val sentenceEndingAbbreviations = setOf("etc", "p.m", "a.m")
+
+    /** Punctuation that ends a sentence; commas and 、 are intentionally absent. */
+    private val terminalMarks = setOf(
+        '.', '!', '?', ';', '…',
+        '。', '！', '？', '；', '．', '｡',
+    )
+
+    /** Marks that belong to the sentence just finished and are absorbed into it. */
+    private val trailingMarks = terminalMarks + setOf(
+        '"', '\'', '”', '’', ')', ']', '}',
+        '」', '』', '》', '〉', '】', '）', '］', '｝',
+    )
 
     fun split(text: String): List<String> {
         val normalized = text
@@ -56,19 +73,23 @@ object SentenceSplitter {
             val char = paragraph[index]
             current.append(char)
 
-            if (char == '.' || char == '!' || char == '?' || char == '…') {
+            if (char in terminalMarks) {
                 var next = index + 1
                 // Absorb repeated terminal marks and trailing quotes / brackets.
-                while (
-                    next < paragraph.length &&
-                    paragraph[next] in ".!?…\"'”’)]}"
-                ) {
+                while (next < paragraph.length && paragraph[next] in trailingMarks) {
                     current.append(paragraph[next])
                     next++
                 }
 
                 val nextChar = paragraph.getOrNull(next)
-                val hasBoundary = nextChar == null || nextChar == ' '
+                // A dot needs a real boundary so abbreviations and decimals stay
+                // intact; the unambiguous enders (! ? ; … and their full-width
+                // forms) always finish the sentence, even without a following space.
+                val hasBoundary = if (char == '.') {
+                    nextChar == null || nextChar == ' ' || nextChar.startsCjkText()
+                } else {
+                    true
+                }
                 if (hasBoundary) {
                     val word = lastWordBefore(current)
                     val nextNonSpace = paragraph
@@ -103,6 +124,17 @@ object SentenceSplitter {
         if (rest.isNotEmpty()) result.add(rest)
         return result
     }
+
+    private fun Char.startsCjkText(): Boolean =
+        when (Character.UnicodeScript.of(code)) {
+            Character.UnicodeScript.HAN,
+            Character.UnicodeScript.HIRAGANA,
+            Character.UnicodeScript.KATAKANA,
+            Character.UnicodeScript.HANGUL,
+            -> true
+
+            else -> false
+        }
 
     private fun lastWordBefore(text: CharSequence): String {
         var end = text.length - 1
