@@ -34,6 +34,7 @@
 - [测试](#测试)
 - [宣传片](#宣传片)
 - [Roadmap](#roadmap)
+- [版本记录](#版本记录)
 
 ## 功能特性
 
@@ -270,6 +271,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - [ ] 数据导出 / 导入备份
 - [ ] 深色模式
 - [ ] 更多目标语言与音色选择
+
+## 版本记录
+
+当前版本 **v0.2.0**。完整的版本差异与新功能说明见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
