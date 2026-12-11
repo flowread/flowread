@@ -348,7 +348,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## 版本记录
 
-当前版本 **v0.3.0**。完整的版本差异与新功能说明见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **v0.4.0**。完整的版本差异与新功能说明见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 许可证
 
