@@ -2,7 +2,6 @@ package com.flowread.app.ui.reader
 
 import android.app.Application
 import android.os.SystemClock
-import android.speech.SpeechRecognizer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -10,14 +9,15 @@ import androidx.lifecycle.viewModelScope
 import com.flowread.app.articleRepository
 import com.flowread.app.data.db.ReadingSessionEntity
 import com.flowread.app.domain.CompareResult
+import com.flowread.app.domain.PcmAudio
 import com.flowread.app.domain.SilenceTracker
 import com.flowread.app.domain.TextComparer
-import com.flowread.app.domain.TranscriptMerger
 import com.flowread.app.domain.resumeIndex
 import com.flowread.app.readingStatsRepository
 import com.flowread.app.settingsRepository
-import com.flowread.app.speech.AsrEngine
+import com.flowread.app.speech.OfflineAsr
 import com.flowread.app.speech.TtsEngine
+import com.flowread.app.speech.VoiceRecorder
 import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
@@ -47,6 +47,7 @@ enum class ReaderPhase {
     Speaking,
     Ready,
     Listening,
+    Recognizing,
     Result,
     Finished,
     Error,
@@ -65,14 +66,13 @@ data class ReaderUiState(
     val index: Int = 0,
     val phase: ReaderPhase = ReaderPhase.Loading,
     val result: CompareResult? = null,
-    val partialText: String = "",
+    val micLevel: Float = 0f,
     val error: String? = null,
     val autoMic: Boolean = true,
     val speechRate: Float = 0.95f,
     val awaitingPermission: Boolean = false,
     val ttsUnavailable: Boolean = false,
     val ttsNeedsVoiceData: Boolean = false,
-    val asrUnavailable: Boolean = false,
     val replayOnly: Boolean = false,
     val preparingListen: Boolean = false,
     val summary: SessionSummary? = null,
@@ -91,7 +91,8 @@ class ReaderViewModel(
     private val repository = application.articleRepository
     private val statsRepository = application.readingStatsRepository
     private val settingsRepository = application.settingsRepository
-    private val asr = AsrEngine(application)
+    private val asr = OfflineAsr(application)
+    private val recorder = VoiceRecorder()
     private val audioManager =
         application.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
     private val tts: TtsEngine
@@ -115,13 +116,13 @@ class ReaderViewModel(
     private var sessionWriteJob: Job? = null
     private var positionWriteJob: Job? = null
     private var listenWatchdogJob: Job? = null
-    private var listenRestartJob: Job? = null
+    private var recognitionJob: Job? = null
+    private var asrPrepareJob: Job? = null
+    private var asrError: String? = null
     private var listeningToken = 0
-    private val silenceTracker = SilenceTracker(AsrEngine.SILENCE_TIMEOUT_MS)
-    private var accumulatedTranscript = ""
-    private var latestPartial = ""
+    private val silenceTracker = SilenceTracker(SILENCE_TIMEOUT_MS)
+    private var recordingStartedAt = 0L
     private var finishingListen = false
-    private var restartCount = 0
     init {
         tts = TtsEngine(
             context = application,
@@ -195,6 +196,15 @@ class ReaderViewModel(
                 maybeStartSession()
             }
         }
+
+        // The offline model lives in assets; copying and loading it takes a
+        // moment, so warm it up while the first sentence is read aloud.
+        asrPrepareJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching { asr.prepare() }
+                .onFailure { error ->
+                    asrError = error.message ?: "离线识别模型加载失败"
+                }
+        }
     }
 
     fun setPermission(granted: Boolean) {
@@ -224,7 +234,7 @@ class ReaderViewModel(
                 startListening()
             }
 
-            ReaderPhase.Listening -> requestFinalTranscript(listeningToken)
+            ReaderPhase.Listening -> finishRecording(listeningToken)
 
             ReaderPhase.Ready, ReaderPhase.Result -> startListening()
             else -> Unit
@@ -243,7 +253,6 @@ class ReaderViewModel(
             it.copy(
                 sentences = updated,
                 result = null,
-                partialText = "",
                 error = null,
                 phase = ReaderPhase.Ready,
                 preparingListen = false,
@@ -279,7 +288,7 @@ class ReaderViewModel(
                 index = snapshot.index + 1,
                 phase = ReaderPhase.Ready,
                 result = null,
-                partialText = "",
+                micLevel = 0f,
                 error = null,
                 preparingListen = false,
             )
@@ -302,7 +311,7 @@ class ReaderViewModel(
                 index = target,
                 phase = ReaderPhase.Ready,
                 result = null,
-                partialText = "",
+                micLevel = 0f,
                 error = null,
                 preparingListen = false,
             )
@@ -324,7 +333,7 @@ class ReaderViewModel(
                 index = 0,
                 phase = ReaderPhase.Ready,
                 result = null,
-                partialText = "",
+                micLevel = 0f,
                 error = null,
                 summary = null,
                 preparingListen = false,
@@ -343,11 +352,13 @@ class ReaderViewModel(
         cancelListenSession()
         cancelSpeaking()
         _state.update {
-            val idle = it.phase == ReaderPhase.Speaking || it.phase == ReaderPhase.Listening
+            val idle = it.phase == ReaderPhase.Speaking ||
+                it.phase == ReaderPhase.Listening ||
+                it.phase == ReaderPhase.Recognizing
             it.copy(
                 preparingListen = false,
                 phase = if (idle) ReaderPhase.Ready else it.phase,
-                partialText = if (idle) "" else it.partialText,
+                micLevel = 0f,
             )
         }
     }
@@ -374,19 +385,14 @@ class ReaderViewModel(
         cancelSpeaking()
         persistPosition(currentResumeIndex())
         val phase = _state.value.phase
+        val active = phase == ReaderPhase.Speaking ||
+            phase == ReaderPhase.Listening ||
+            phase == ReaderPhase.Recognizing
         _state.update {
             it.copy(
                 preparingListen = false,
-                phase = if (phase == ReaderPhase.Speaking || phase == ReaderPhase.Listening) {
-                    ReaderPhase.Ready
-                } else {
-                    it.phase
-                },
-                partialText = if (phase == ReaderPhase.Speaking || phase == ReaderPhase.Listening) {
-                    ""
-                } else {
-                    it.partialText
-                },
+                phase = if (active) ReaderPhase.Ready else it.phase,
+                micLevel = 0f,
             )
         }
     }
@@ -427,7 +433,7 @@ class ReaderViewModel(
         _state.update {
             it.copy(
                 phase = ReaderPhase.Speaking,
-                partialText = "",
+                micLevel = 0f,
                 error = null,
                 replayOnly = !autoListen,
                 preparingListen = false,
@@ -506,7 +512,7 @@ class ReaderViewModel(
 
     private fun startListening() {
         val snapshot = _state.value
-        if (snapshot.phase == ReaderPhase.Listening) return
+        if (snapshot.phase == ReaderPhase.Listening || snapshot.phase == ReaderPhase.Recognizing) return
 
         if (!hasPermission) {
             _state.update {
@@ -519,27 +525,17 @@ class ReaderViewModel(
             return
         }
 
-        if (!asr.isAvailable()) {
-            _state.update {
-                it.copy(
-                    phase = ReaderPhase.Ready,
-                    asrUnavailable = true,
-                    error = "当前设备没有可用的语音识别服务，请安装或启用 Google 语音服务",
-                )
-            }
-            return
-        }
-
         autoListenJob?.cancel()
         cancelSpeaking()
         cancelListenSession()
         val token = ++listeningToken
-        silenceTracker.reset(SystemClock.elapsedRealtime())
-        restartCount = 0
+        val now = SystemClock.elapsedRealtime()
+        silenceTracker.reset(now)
+        recordingStartedAt = now
         _state.update {
             it.copy(
                 phase = ReaderPhase.Listening,
-                partialText = "",
+                micLevel = 0f,
                 result = null,
                 error = null,
                 awaitingPermission = false,
@@ -548,19 +544,30 @@ class ReaderViewModel(
             )
         }
 
-        val listener = buildAsrListener(token)
-        if (asr.start(listener)) {
-            startListenWatchdog(token)
-        } else if (_state.value.phase == ReaderPhase.Listening) {
-            _state.update { it.copy(phase = ReaderPhase.Ready) }
+        val failure = recorder.start { db -> onRecordedLevel(token, db) }
+        if (failure != null) {
+            _state.update {
+                it.copy(phase = ReaderPhase.Ready, micLevel = 0f, error = failure)
+            }
+            return
+        }
+        startListenWatchdog(token)
+    }
+
+    /** Called on the recorder thread: only the level meter and silence clock. */
+    private fun onRecordedLevel(token: Int, db: Float) {
+        if (token != listeningToken) return
+        if (db > VOICE_DB) silenceTracker.onVoice(SystemClock.elapsedRealtime())
+        val level = ((db + 60f) / 60f).coerceIn(0f, 1f)
+        _state.update {
+            if (it.phase == ReaderPhase.Listening) it.copy(micLevel = level) else it
         }
     }
 
     /**
-     * The recognizer has its own endpointing, but not every engine honours the
-     * silence extras. This watchdog mirrors the 5s rule in-app: as long as any
-     * voice is heard (RMS or partial transcript), the deadline keeps moving;
-     * only five seconds of real silence close the microphone.
+     * No speech engine is running while the reader talks, so only the app's own
+     * rule can end a recording: the user taps stop, five seconds of real silence
+     * pass, or the clip reaches the safety limit.
      */
     private fun startListenWatchdog(token: Int) {
         listenWatchdogJob?.cancel()
@@ -573,11 +580,12 @@ class ReaderViewModel(
                 ) {
                     return@launch
                 }
-                if (silenceTracker.shouldStop(SystemClock.elapsedRealtime())) {
-                    // Five seconds of real silence: ask the recognizer for its
-                    // final transcript. The fallback covers engines that never
-                    // answer the stop call.
-                    requestFinalTranscript(token)
+                val now = SystemClock.elapsedRealtime()
+                if (
+                    silenceTracker.shouldStop(now) ||
+                    now - recordingStartedAt >= MAX_RECORDING_MS
+                ) {
+                    finishRecording(token)
                     return@launch
                 }
             }
@@ -589,195 +597,100 @@ class ReaderViewModel(
         listenWatchdogJob = null
     }
 
-    /** The user tapped stop, or the silence watchdog fired. */
-    private fun requestFinalTranscript(token: Int) {
+    /**
+     * The user tapped stop, or five seconds of real silence elapsed. Everything
+     * captured since the mic opened is handed to the recognizer in one piece,
+     * so an engine pause can never truncate a long sentence again.
+     */
+    private fun finishRecording(token: Int) {
+        if (token != listeningToken || _state.value.phase != ReaderPhase.Listening) return
         if (finishingListen) return
         finishingListen = true
         stopListenWatchdog()
-        listenRestartJob?.cancel()
-        listenRestartJob = null
-        if (asr.isListening) {
-            // A graceful stop still returns the final transcript of
-            // everything the reader said, unlike cancel().
-            asr.stop()
-            listenRestartJob = viewModelScope.launch {
-                delay(STOP_FALLBACK_MS)
-                if (token == listeningToken && _state.value.phase == ReaderPhase.Listening) {
-                    finishListening(heardSoFar())
-                }
-            }
-        } else {
-            // The engine already closed its session and a restart was pending.
-            finishListening(heardSoFar())
-        }
-    }
-
-    /**
-     * One listener per recognition session. If the engine finalizes on its own
-     * while the reader is merely pausing, [handleFinalChunk] restarts it and
-     * keeps the same token, so a pause never ends the read.
-     *
-     * `onBeginningOfSpeech` is deliberately ignored as voice evidence: some
-     * offline engines (Soda) report it on room noise. Partial results and RMS
-     * above [VOICE_RMS_DB] are the reliable signals.
-     */
-    private fun buildAsrListener(token: Int) = object : AsrEngine.Listener {
-        override fun onReadyForSpeech() = Unit
-
-        override fun onRmsChanged(rms: Float) {
-            // Audible speech pushes the silence deadline forward, so the
-            // watchdog never cuts the reader off mid-sentence.
-            if (token == listeningToken && rms > VOICE_RMS_DB) {
-                silenceTracker.onVoice(SystemClock.elapsedRealtime())
-            }
-        }
-
-        override fun onPartial(text: String) {
-            if (token != listeningToken) return
-            silenceTracker.onVoice(SystemClock.elapsedRealtime())
-            latestPartial = text
-            _state.update {
-                if (it.phase == ReaderPhase.Listening) it.copy(partialText = text) else it
-            }
-        }
-
-        override fun onFinal(text: String) = handleFinalChunk(token, text)
-
-        override fun onError(message: String, code: Int) = handleAsrError(token, message, code)
-    }
-
-    private fun heardSoFar(tail: String = ""): String {
-        val session = TranscriptMerger.merge(latestPartial, tail)
-        return TranscriptMerger.combine(
-            accumulatedTranscript,
-            session,
-            _state.value.current?.text.orEmpty(),
-        )
-    }
-
-    private fun handleFinalChunk(token: Int, text: String) {
-        if (token != listeningToken || _state.value.phase != ReaderPhase.Listening) return
-
-        val merged = heardSoFar(text)
-        if (finishingListen || silenceTracker.shouldStop(SystemClock.elapsedRealtime())) {
-            // Five seconds of silence have passed (or the user asked to stop):
-            // this is the end of the read.
-            finishListening(merged)
-            return
-        }
-
-        // The engine closed the mic after its own short pause. Keep what was
-        // heard and reopen it, so the reader can carry on mid-sentence.
-        accumulatedTranscript = merged
-        latestPartial = ""
-        _state.update {
-            if (it.phase == ReaderPhase.Listening) it.copy(partialText = merged) else it
-        }
-        restartRecognizer(token)
-    }
-
-    private fun handleAsrError(token: Int, message: String, code: Int) {
-        if (token != listeningToken || _state.value.phase != ReaderPhase.Listening) return
-        if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) hasPermission = false
-
-        val recoverable =
-            code == SpeechRecognizer.ERROR_NO_MATCH ||
-                code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
-                code == SpeechRecognizer.ERROR_CLIENT ||
-                code == SpeechRecognizer.ERROR_AUDIO ||
-                code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
-        if (
-            recoverable &&
-            !finishingListen &&
-            !silenceTracker.shouldStop(SystemClock.elapsedRealtime()) &&
-            restartCount < MAX_LISTEN_RESTARTS
-        ) {
-            // A transient engine hiccup, not the end of the read: keep going.
-            restartRecognizer(token)
-            return
-        }
-
-        if (finishingListen || accumulatedTranscript.isNotBlank() || latestPartial.isNotBlank()) {
-            // Preserve what the reader already said instead of discarding the
-            // whole attempt because the last segment failed.
-            finishListening(heardSoFar())
-            return
-        }
 
         _state.update {
             if (it.phase == ReaderPhase.Listening) {
-                it.copy(
-                    phase = ReaderPhase.Ready,
-                    partialText = "",
-                    error = message,
-                    awaitingPermission = code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
-                )
+                it.copy(phase = ReaderPhase.Recognizing, micLevel = 0f, error = null)
             } else {
                 it
             }
         }
-    }
 
-    private fun restartRecognizer(token: Int) {
-        restartCount++
-        listenRestartJob?.cancel()
-        listenRestartJob = viewModelScope.launch {
-            // Give the speech service a moment to release the old session;
-            // starting while it is still closing returns ERROR_RECOGNIZER_BUSY.
-            delay(RESTART_DELAY_MS)
-            if (
-                token != listeningToken ||
-                _state.value.phase != ReaderPhase.Listening ||
-                finishingListen
-            ) {
+        recognitionJob?.cancel()
+        recognitionJob = viewModelScope.launch {
+            // Releasing the mic can block for a moment; keep the UI responsive.
+            val samples = withContext(Dispatchers.IO) { recorder.stop() }
+            if (token != listeningToken) return@launch
+
+            if (PcmAudio.durationMs(samples.size) < MIN_RECORDING_MS) {
+                finishRecognition(token, text = "", noSpeech = true)
                 return@launch
             }
-            if (!asr.start(buildAsrListener(token))) {
-                finishListening(heardSoFar())
+
+            asrPrepareJob?.join()
+            val prepareError = asrError
+            if (prepareError != null) {
+                finishRecognition(token, text = null, error = prepareError)
+                return@launch
             }
+
+            val result = withContext(Dispatchers.Default) {
+                runCatching { asr.transcribe(samples) }
+            }
+            if (token != listeningToken) return@launch
+            result.fold(
+                onSuccess = { finishRecognition(token, it) },
+                onFailure = {
+                    finishRecognition(
+                        token,
+                        text = null,
+                        error = it.message ?: "识别失败，请再试一次",
+                    )
+                },
+            )
         }
     }
 
-    private fun finishListening(raw: String) {
-        finishingListen = true
-        listenRestartJob?.cancel()
-        listenRestartJob = null
+    private fun finishRecognition(
+        token: Int,
+        text: String?,
+        noSpeech: Boolean = false,
+        error: String? = null,
+    ) {
+        if (token != listeningToken) return
+        finishingListen = false
         stopListenWatchdog()
-        // Release the mic even if the engine ignored stopListening().
-        asr.cancel()
-        val text = raw.trim()
-        accumulatedTranscript = ""
-        latestPartial = ""
-        if (text.isEmpty()) {
-            _state.update {
-                if (it.phase == ReaderPhase.Listening) {
-                    it.copy(
-                        phase = ReaderPhase.Ready,
-                        partialText = "",
-                        error = "没有听清，请再试一次",
-                    )
-                } else {
-                    it
-                }
+        val value = text?.trim().orEmpty()
+        when {
+            error != null -> _state.update {
+                it.copy(phase = ReaderPhase.Ready, micLevel = 0f, error = error)
             }
-            return
+
+            noSpeech || value.isEmpty() -> _state.update {
+                it.copy(
+                    phase = ReaderPhase.Ready,
+                    micLevel = 0f,
+                    error = "没有听清，请再试一次",
+                )
+            }
+
+            else -> applyTranscript(value)
         }
-        applyTranscript(text)
     }
 
     /**
-     * Invalidates any in-flight session and clears its transcript. The next
-     * listening session gets a fresh token, so late callbacks are ignored.
+     * Invalidates any in-flight recording or recognition. The next session gets
+     * a fresh token, so late results are ignored and the mic is always released.
      */
     private fun cancelListenSession() {
-        listenRestartJob?.cancel()
-        listenRestartJob = null
-        stopListenWatchdog()
+        listenWatchdogJob?.cancel()
+        listenWatchdogJob = null
+        recognitionJob?.cancel()
+        recognitionJob = null
         listeningToken++
         finishingListen = false
-        accumulatedTranscript = ""
-        latestPartial = ""
-        asr.cancel()
+        recorder.cancel()
+        _state.update { if (it.micLevel == 0f) it else it.copy(micLevel = 0f) }
     }
 
     /**
@@ -790,11 +703,14 @@ class ReaderViewModel(
         cancelSpeaking()
         val snapshot = _state.value
         _state.update { it.copy(preparingListen = false) }
-        if (snapshot.phase == ReaderPhase.Speaking || snapshot.phase == ReaderPhase.Listening) {
+        if (snapshot.phase == ReaderPhase.Speaking ||
+            snapshot.phase == ReaderPhase.Listening ||
+            snapshot.phase == ReaderPhase.Recognizing
+        ) {
             _state.update {
                 it.copy(
                     phase = ReaderPhase.Ready,
-                    partialText = "",
+                    micLevel = 0f,
                     error = null,
                 )
             }
@@ -833,7 +749,7 @@ class ReaderViewModel(
             current.copy(
                 phase = ReaderPhase.Result,
                 result = result,
-                partialText = "",
+                micLevel = 0f,
                 sentences = updated,
                 error = null,
             )
@@ -854,7 +770,7 @@ class ReaderViewModel(
             it.copy(
                 phase = ReaderPhase.Finished,
                 result = null,
-                partialText = "",
+                micLevel = 0f,
                 error = null,
                 summary = SessionSummary(
                     averageAccuracy = average,
@@ -966,33 +882,25 @@ class ReaderViewModel(
     override fun onCleared() {
         autoListenJob?.cancel()
         cancelListenSession()
-        asr.destroy()
+        asr.close()
         tts.shutdown()
         super.onCleared()
     }
 
     private companion object {
-        /**
-         * `onRmsChanged` values above this are treated as audible speech.
-         * Room noise sits well below 1 dB (0.04–0.6 on the test device),
-         * while normal reading peaks around 3–10 dB.
-         */
-        const val VOICE_RMS_DB = 1.0f
+        /** How long the reader may stay quiet before the clip is finalized. */
+        const val SILENCE_TIMEOUT_MS = 5_000L
 
-        const val WATCHDOG_TICK_MS = 200L
+        /** Levels above this (dBFS) count as speech for the silence rule. */
+        const val VOICE_DB = -45f
 
-        /** Pause before reopening the mic after the engine closed it early. */
-        const val RESTART_DELAY_MS = 250L
+        const val WATCHDOG_TICK_MS = 150L
 
-        /**
-         * How many times a sentence may be stitched back together. A single
-         * sentence needs only a handful; the cap stops a misbehaving engine
-         * from looping forever.
-         */
-        const val MAX_LISTEN_RESTARTS = 40
+        /** A tap can leave a few milliseconds of audio; ignore those clips. */
+        const val MIN_RECORDING_MS = 300L
 
-        /** If the recognizer ignores stopListening(), score what we have. */
-        const val STOP_FALLBACK_MS = 1_500L
+        /** Safety cap so a forgotten mic cannot buffer forever. */
+        const val MAX_RECORDING_MS = 90_000L
 
         /** Let the last TTS buffer drain before opening the mic. */
         const val TTS_TAIL_MS = 350L

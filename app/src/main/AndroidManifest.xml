@@ -20,9 +20,6 @@
         <intent>
             <action android:name="android.speech.tts.engine.CHECK_TTS_DATA" />
         </intent>
-        <intent>
-            <action android:name="android.speech.RecognitionService" />
-        </intent>
     </queries>
 
     <application

@@ -15,6 +15,7 @@ class SilenceTracker(
 ) {
 
     /** Monotonic timestamp of the most recent voice activity (or listening start). */
+    @Volatile
     var lastVoiceAt: Long = 0L
         private set
 

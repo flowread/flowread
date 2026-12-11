@@ -50,19 +50,19 @@
 | **中英对照** | ML Kit 端上翻译，逐句生成中文译文，可手动修改 |
 | **标准发音** | Android 系统 TTS，美式英语，支持 0.6×–1.4× 语速 |
 | **自动跟读** | 每句朗读结束自动打开麦克风（可在设置关闭），支持点击话筒立即抢读 |
-| **不打断朗读** | 只要还在出声就持续聆听；连续安静 5 秒才自动结束并评分，也可点话筒立即结束 |
+| **整句录制再识别** | 麦克风打开后先把整句完整录下来，点话筒或安静 5 秒才结束，再离线识别；长句不会说到一半被打断重来 |
 | **续读进度** | 每篇文章单独记住读到的句子，退出或关掉应用后再进来，从上次位置继续 |
 | **紧凑阅读界面** | 英文 18sp、译文 14sp，只显示当前跟读句，减少干扰更专注；底部只保留回放、录音、下一句三个圆形按钮，进行中变绿、空闲时变灰 |
 | **大文件导入** | TXT 在后台流式读取并识别编码，读取、分句、翻译、保存都有进度；超过 20 MB 会提示拆分，不会把整本书塞进编辑框 |
 | **跳句** | 点顶部「第 N 句」或列表按钮，输入序号或滑动列表，跳到任意句子开始跟读 |
-| **实时转写** | 系统语音识别返回部分结果，边说边显示识别内容 |
+| **离线识别** | 整段录音交给内置 Vosk 英文模型，不依赖系统语音服务，识别稳定且不上传音频 |
 | **逐词评分** | 目标句与识别结果做 LCS 对齐，逐词标绿/标红，给出准确率与读对词数 |
 | **兜底输入** | 识别不准时可手动输入刚读的句子，走同一套评分逻辑 |
 | **整篇完成** | 完成后给出平均准确率、完成句数，可再读整篇 |
 | **图书馆** | 按月分组列表、月历视图、已读标记、编辑与删除；多选后一次删除多篇；按创建时间排序 |
 | **远程管理** | 设置中开启后在本机监听 8765 端口，同一局域网的浏览器可批量导入 TXT、粘贴正文创建文章、勾选删除文章；地址自带随机访问密钥 |
 | **足迹统计** | 今日篇数/次数/句数/准确率、连续天数、近 7/30 天曲线、日历、当日明细、文章累计 |
-| **隐私** | 文章与记录全部存本地 Room；翻译在设备上完成；无账号、无云端 |
+| **隐私** | 文章与记录全部存本地 Room；翻译与语音识别都在设备上完成；无账号、无云端 |
 
 ## 界面速览
 
@@ -74,7 +74,7 @@
   </tr>
   <tr>
     <td align="center"><img src="docs/images/reader-speak.jpg" width="230" /><br/><sub><b>先听</b> · 标准发音逐句播放</sub></td>
-    <td align="center"><img src="docs/images/reader-listen.jpg" width="230" /><br/><sub><b>再读</b> · 自动开麦、实时聆听</sub></td>
+    <td align="center"><img src="docs/images/reader-listen.jpg" width="230" /><br/><sub><b>再读</b> · 自动开麦、整句录音</sub></td>
     <td align="center"><img src="docs/images/score.jpg" width="230" /><br/><sub><b>评分</b> · 读对变绿、读错变红</sub></td>
   </tr>
   <tr>
@@ -96,8 +96,9 @@ flowchart LR
     A["导入 .txt / 粘贴"] --> B["自动分句"]
     B --> C["ML Kit 逐句翻译"]
     C --> D["TTS 朗读当前句"]
-    D --> E["自动开麦 + 实时 ASR"]
-    E --> F["逐词对齐与评分"]
+    D --> E["自动开麦 + 整句录音"]
+    E --> E2["离线识别整段录音"]
+    E2 --> F["逐词对齐与评分"]
     F --> G{"还有下一句？"}
     G -- 是 --> H["下一句 / 重读"]
     H --> D
@@ -109,9 +110,9 @@ flowchart LR
 
 1. **听**：TTS 朗读英文，句子卡片同时展示英文原文与中文译文；
 2. **读**：朗读结束约 200ms 后自动开麦（等待扬声器尾音收干净，避免把自己的声音录进去），
-   右上角显示「录音中」并提示朗读当前句，识别文本实时增长；
-3. **评**：连续 5 秒没有检测到声音才自动结束录音（中途换气、思考不会被打断），
-   也可以点话筒立即结束；随后逐词比对，命中词绿色、漏读/读错词红色，句子下方显示准确率、
+   右上角显示「录音中」和实时音量条，整句会被完整录下来，中途换气、停顿都不会打断录音；
+3. **评**：点话筒立即结束，或连续 5 秒没有检测到声音后自动结束；随后显示「识别中」，
+   由内置离线模型识别整段录音，再逐词比对，命中词绿色、漏读/读错词红色，句子下方显示准确率、
    读对词数与识别原文；底部回放、录音、下一句三个图标按钮即可继续；
 4. 最后一句评分后点击「完成」，得到整篇平均准确率。
 
@@ -197,11 +198,16 @@ TXT 可以一篇篇导入，也可以一次放进来一批：
 
 - **无回声自动开麦**：`UtteranceProgressListener.onDone` 之后轮询 `AudioManager.isMusicActive`，
   等扬声器真正静音再起麦克风，实测收尾约 200ms，避免 TTS 尾音被 ASR 当成用户朗读。
-- **停顿 5 秒才结束**：`SilenceTracker` 记录最近一次有效声音（RMS 峰值或部分识别结果），
-  应用内看门狗每 200ms 检查一次；只要还在读，截止时间就不断后移，连续安静 5 秒才调用
-  `stopListening()` 取回最终文本。部分离线识别引擎会在一两秒停顿后自行收麦，此时应用会自动
-  重开麦克风，并用 `TranscriptMerger` 把多段结果按重叠词拼接，避免半句话被截断；如果引擎重开后
-  又把同一句从开头识别了一遍，则只保留更完整的一次，不会把整句显示两遍。
+- **先录音、再识别**：`VoiceRecorder` 用 `AudioRecord` 以 16kHz 单声道 PCM16 连续缓冲，
+  每 100ms 一块计算 RMS 驱动音量条；整句说完（点话筒或连续安静 5 秒）后，
+  才把完整录音交给内置 Vosk 模型离线转写。识别引擎不再持有麦克风，
+  中途停顿不会被当成句尾，也不会出现同一句被从头识别两遍；
+- **安静 5 秒才结束**：`SilenceTracker` 直接根据录音块的 RMS 判断是否有人声；
+  只要还在读，截止时间就不断后移，连续 5 秒真的没有声音才结束录音，点击话筒则立即结束；
+- **离线识别模型**：`OfflineAsr` 首次使用时把 `assets/model-en-us` 复制到应用私有目录
+  （`StorageService` 按模型内的 `uuid` 做版本管理），每次阅读会话只加载一次，
+  离开阅读页时释放；识别在后台线程串行执行，不阻塞 UI；
+- **录音上限**：单次录音最长 90 秒（约 2.8MB 内存），避免忘记关麦时无限增长；
 - **评分与展示分离**：`TextComparer` 输出带 `matched` 标记的 token 列表，
   UI 只负责按 token 着色，准确率、满分句判断都由纯函数完成，方便单元测试。
 - **会话写入防竞态**：客户端预生成行 id，写入串行化，避免快速连点「下一句」产生重复会话。
@@ -227,8 +233,8 @@ TXT 可以一篇篇导入，也可以一次放进来一批：
   正文读进内存再判断。
 - **端上翻译**：ML Kit Translate 首次使用时下载约 30MB 模型，之后离线可用；译文逐句落库。
 - **数据库迁移**：Room v3，`MIGRATION_2_3` 增加 `lastPosition`；文章删除级联清理句子。
-- **系统能力适配**：Android 11+ 包可见性要求在 manifest 中声明 TTS / RecognitionService 查询；
-  麦克风权限按需申请，未授权时仍可听读。
+- **系统能力适配**：Android 11+ 包可见性要求在 manifest 中声明 TTS 查询；
+  麦克风权限按需申请，未授权时仍可听读。语音识别使用内置离线模型，无需系统识别服务。
 
 ## 技术栈
 
@@ -238,7 +244,7 @@ TXT 可以一篇篇导入，也可以一次放进来一批：
 | 导航 | Navigation Compose 2.8.5（单 Activity） |
 | 本地存储 | Room 2.6.1（KSP）· DataStore Preferences 1.1.1 |
 | 语音合成 | Android `TextToSpeech`（系统引擎，建议安装 Google 文字转语音） |
-| 语音识别 | Android `SpeechRecognizer`（通常由 Google 语音服务提供） |
+| 语音识别 | Vosk 0.3.47 离线识别（内置 `vosk-model-small-en-us-0.15`，约 41MB 压缩 / 71MB 解压） |
 | 翻译 | ML Kit Translate 17.0.3（端上） |
 | 远程管理 | 内置 `ServerSocket` HTTP 服务与 HTML 页面（无第三方依赖） |
 | 构建 | AGP 8.7.3 · Gradle · JDK 17 |
@@ -260,11 +266,11 @@ app/src/main/java/com/flowread/app/
 │   ├── TextFileDecoder.kt  # UTF-8 / UTF-16 / GB18030 解码
 │   ├── TextComparer.kt     # LCS 逐词对齐与准确率
 │   ├── SilenceTracker.kt   # 停顿 5 秒才结束录音
-│   ├── TranscriptMerger.kt # 续听时拼接多段识别结果
+│   ├── PcmAudio.kt         # 16kHz PCM16 时长、音量与字节转换
 │   ├── ReadingProgress.kt  # 续读位置校正
 │   ├── ReadingStats.kt     # 今日 / 7 天 / 30 天统计
 │   └── AppSettings.kt
-├── speech/                 # TTS / ASR 封装
+├── speech/                 # TTS、录音与 Vosk 离线识别
 ├── translate/              # ML Kit 翻译
 ├── remote/                 # 局域网管理服务与内置网页
 ├── ui/
@@ -283,7 +289,7 @@ promo/                      # 宣传片素材、渲染与合成脚本
 
 ## 构建与运行
 
-**环境要求**：JDK 17+、Android SDK 35、一台 Android 8.0+ 设备（需要 TTS 与语音识别服务）。
+**环境要求**：JDK 17+、Android SDK 35、一台 Android 8.0+ 设备（需要系统 TTS 朗读；语音识别模型已内置）。
 
 ```bash
 # 运行单元测试并打包 Debug APK
@@ -298,6 +304,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 1. 在系统设置中安装 **Google 文字转语音** 的英语语音数据；
 2. 首次保存文章时保持联网，等待 ML Kit 下载约 30MB 翻译模型；
 3. 打开 App → 「导入文章」→ 选择 `.txt` 或粘贴文本 → 保存 → 点「跟读」。
+   英文识别模型已随安装包内置，首次进入阅读页会复制到应用私有目录，不需要联网下载。
 
 ## 测试
 
@@ -305,8 +312,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 - `SentenceSplitterTest`：缩写、小数、引号、段落换行等分句边界；
 - `TextComparerTest`：漏词、多词、缩写展开、拼写容错与准确率；
-- `SilenceTrackerTest` + `TranscriptMergerTest`：停顿计时、连续朗读不中断、多段识别拼接、
-  同一句被重复识别时只保留一次；
+- `SilenceTrackerTest` + `PcmAudioTest`：停顿计时、录音时长、音量计算与 PCM16 字节转换；
 - `ReadingProgressTest`：续读位置保留、越界校正与空文章兜底；
 - `ReadingStatsTest`：今日/7 天/30 天聚合、连续天数、按日分组；
 - `TextFileDecoderTest`：UTF-8、BOM、GB18030 与 UTF-16 解码。
@@ -315,7 +321,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:testDebugUnitTest
 ```
 
-当前共 **58** 个用例，全部通过。
+当前共 **50** 个用例，全部通过。
 
 ## 宣传片
 
@@ -347,6 +353,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ## 许可证
 
 本项目采用 [MIT License](LICENSE) 开源。
+
+离线识别使用 [Vosk](https://alphacephei.com/vosk/)（Apache License 2.0）及其
+`vosk-model-small-en-us-0.15` 模型（Copyright 2020 Alpha Cephei Inc，Apache License 2.0），
+模型文件位于 `app/src/main/assets/model-en-us/`。
 
 ---
 

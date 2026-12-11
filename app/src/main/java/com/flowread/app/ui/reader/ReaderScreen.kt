@@ -82,7 +82,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -191,7 +190,7 @@ fun ReaderScreen(
                         IconButton(
                             onClick = {
                                 viewModel.prepareManualInput()
-                                manualDraft = state.partialText
+                                manualDraft = ""
                                 manualInputOpen = true
                             },
                         ) {
@@ -552,9 +551,13 @@ private fun ReaderContent(
             )
 
             when (state.phase) {
-                ReaderPhase.Listening -> {
+                ReaderPhase.Listening, ReaderPhase.Recognizing -> {
                     Spacer(Modifier.height(8.dp))
-                    LiveTranscript(state.partialText)
+                    RecordingStatus(
+                        phase = state.phase,
+                        micLevel = state.micLevel,
+                        green = green,
+                    )
                 }
 
                 ReaderPhase.Result -> {
@@ -675,7 +678,12 @@ private fun SentenceCard(
 }
 
 @Composable
-private fun LiveTranscript(partialText: String) {
+private fun RecordingStatus(
+    phase: ReaderPhase,
+    micLevel: Float,
+    green: Color,
+) {
+    val recognizing = phase == ReaderPhase.Recognizing
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -684,23 +692,41 @@ private fun LiveTranscript(partialText: String) {
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.Rounded.GraphicEq,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = partialText.ifBlank { "请朗读上面的英文句子…" },
-                style = MaterialTheme.typography.bodyMedium,
-                fontStyle = if (partialText.isBlank()) FontStyle.Normal else FontStyle.Italic,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (recognizing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                } else {
+                    Icon(
+                        Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (recognizing) "正在识别整段录音…" else "正在录音…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            if (!recognizing) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { micLevel },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = green,
+                    trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.15f),
+                )
+            }
         }
     }
 }
@@ -779,6 +805,7 @@ private fun BottomControls(
     val listening = state.phase == ReaderPhase.Listening
     // Green marks an active run (reading aloud or recording); grey means idle.
     val active = listening || state.phase == ReaderPhase.Speaking
+    val micEnabled = state.phase != ReaderPhase.Speaking && state.phase != ReaderPhase.Recognizing
 
     Row(
         modifier = Modifier
@@ -803,6 +830,7 @@ private fun BottomControls(
 
         FilledIconButton(
             onClick = onMicClick,
+            enabled = micEnabled,
             modifier = Modifier.size(56.dp),
             shape = CircleShape,
             colors = IconButtonDefaults.filledIconButtonColors(
@@ -846,6 +874,7 @@ private fun PhaseBadge(phase: ReaderPhase, preparing: Boolean) {
 
         phase == ReaderPhase.Speaking -> "朗读中" to MaterialTheme.colorScheme.primary
         phase == ReaderPhase.Listening -> "录音中" to MaterialTheme.colorScheme.error
+        phase == ReaderPhase.Recognizing -> "识别中" to MaterialTheme.colorScheme.tertiary
         phase == ReaderPhase.Result -> "已评分" to MaterialTheme.colorScheme.tertiary
         phase == ReaderPhase.Ready -> "准备跟读" to MaterialTheme.colorScheme.onSurfaceVariant
         else -> "" to MaterialTheme.colorScheme.onSurfaceVariant

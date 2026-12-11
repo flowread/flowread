@@ -84,6 +84,7 @@ dependencies {
     add("implementation", libs.androidx.datastore.preferences)
 
     add("implementation", libs.mlkit.translate)
+    add("implementation", libs.vosk.android)
 
     add("testImplementation", libs.junit)
 }
