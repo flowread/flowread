@@ -66,18 +66,19 @@ class ArticleImporter(
 
         var translated = 0
         var failed = 0
-        var skipped = 0
         val total = drafts.size
-        onProgress(ImportProgress(ImportStage.Translating, 0, total))
+        // Only the first sentences within the character budget are translated.
+        // Report that bounded count as the stage total, otherwise a 6 MB book
+        // would show "1/62292" while it actually stops around 500.
+        val budgetTotal = translationBudgetTotal(drafts, translationCharBudget)
+        var skipped = 0
+        onProgress(ImportProgress(ImportStage.Translating, 0, budgetTotal))
 
         val modelReady = runCatching { translation.prepareModel() }.isSuccess
         if (modelReady) {
-            var translatedChars = 0
-            for (index in drafts.indices) {
-                if (translatedChars >= translationCharBudget) {
-                    skipped = total - index
-                    break
-                }
+            // Sentences past the character budget stay untranslated on purpose.
+            skipped = total - budgetTotal
+            for (index in 0 until budgetTotal) {
                 val result = runCatching { translation.translate(drafts[index].text) }
                     .getOrNull()
                     .orEmpty()
@@ -88,9 +89,8 @@ class ArticleImporter(
                     drafts[index] = drafts[index].copy(translation = result)
                     translated++
                 }
-                translatedChars += drafts[index].text.length
-                if (index % 5 == 0 || index == drafts.lastIndex) {
-                    onProgress(ImportProgress(ImportStage.Translating, index + 1, total))
+                if (index % 5 == 0 || index == budgetTotal - 1) {
+                    onProgress(ImportProgress(ImportStage.Translating, index + 1, budgetTotal))
                 }
             }
         } else {
@@ -113,6 +113,21 @@ class ArticleImporter(
             translationFailed = failed > 0 || skipped > 0,
             translationSkipped = skipped,
         )
+    }
+
+    private fun translationBudgetTotal(
+        drafts: List<SentenceDraft>,
+        budget: Int,
+    ): Int {
+        if (budget <= 0) return 0
+        var used = 0
+        var count = 0
+        for (draft in drafts) {
+            if (used >= budget) break
+            used += draft.text.length
+            count++
+        }
+        return count
     }
 
     private fun titleFromFileName(fileName: String?): String? {

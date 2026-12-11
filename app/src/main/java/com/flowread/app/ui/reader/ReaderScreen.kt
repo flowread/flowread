@@ -13,6 +13,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,11 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -239,6 +238,7 @@ fun ReaderScreen(
                         onMicClick = viewModel::onMicClick,
                         onRetry = viewModel::retryCurrent,
                         onNext = viewModel::nextSentence,
+                        onJump = viewModel::jumpTo,
                         onEditTranslation = {
                             translationDraft = state.current?.translation.orEmpty()
                             editingTranslation = true
@@ -485,6 +485,7 @@ private fun ReaderContent(
     onMicClick: () -> Unit,
     onRetry: () -> Unit,
     onNext: () -> Unit,
+    onJump: (Int) -> Unit,
     onEditTranslation: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSentenceList: () -> Unit,
@@ -495,6 +496,16 @@ private fun ReaderContent(
     val red = if (dark) MissRedDark else MissRed
     val neutral = MaterialTheme.colorScheme.onSurface
     val isLast = state.index >= state.sentences.lastIndex
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = state.index.coerceIn(
+            0,
+            (state.sentences.size - 1).coerceAtLeast(0),
+        ),
+    )
+
+    LaunchedEffect(state.index) {
+        listState.animateScrollToItem(state.index)
+    }
 
     Column(
         modifier = Modifier
@@ -535,46 +546,58 @@ private fun ReaderContent(
             PhaseBadge(state.phase, state.preparingListen)
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(2.dp))
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(vertical = 4.dp),
         ) {
-            SentenceCard(
-                sentence = sentence,
-                result = state.result,
-                green = green,
-                red = red,
-                neutral = neutral,
-                onEditTranslation = onEditTranslation,
-            )
+            itemsIndexed(
+                items = state.sentences,
+                key = { _, item -> item.id },
+            ) { index, item ->
+                if (index == state.index) {
+                    SentenceCard(
+                        sentence = sentence,
+                        result = state.result,
+                        green = green,
+                        red = red,
+                        neutral = neutral,
+                        onEditTranslation = onEditTranslation,
+                    )
 
-            when (state.phase) {
-                ReaderPhase.Listening -> {
-                    Spacer(Modifier.height(8.dp))
-                    LiveTranscript(state.partialText)
-                }
+                    when (state.phase) {
+                        ReaderPhase.Listening -> {
+                            Spacer(Modifier.height(6.dp))
+                            LiveTranscript(state.partialText)
+                        }
 
-                ReaderPhase.Result -> {
-                    state.result?.let { result ->
-                        Spacer(Modifier.height(8.dp))
-                        ResultCard(result = result)
+                        ReaderPhase.Result -> {
+                            state.result?.let { result ->
+                                Spacer(Modifier.height(6.dp))
+                                ResultCard(result = result)
+                            }
+                        }
+
+                        else -> Unit
                     }
+                } else {
+                    ContextSentenceRow(
+                        sentence = item,
+                        onClick = { onJump(index) },
+                    )
                 }
-
-                else -> Unit
             }
+        }
 
-            state.error?.let { message ->
-                Spacer(Modifier.height(8.dp))
-                MessageBanner(
-                    message = message,
-                    actionLabel = if (message.contains("权限")) "去设置" else null,
-                    onAction = if (message.contains("权限")) onOpenSettings else null,
-                )
-            }
+        state.error?.let { message ->
+            MessageBanner(
+                message = message,
+                actionLabel = if (message.contains("权限")) "去设置" else null,
+                onAction = if (message.contains("权限")) onOpenSettings else null,
+            )
+            Spacer(Modifier.height(6.dp))
         }
 
         BottomControls(
@@ -585,6 +608,41 @@ private fun ReaderContent(
             onRetry = onRetry,
             onNext = onNext,
         )
+    }
+}
+
+/** Non-current sentences stay compact and dimmed, so a screen shows real context. */
+@Composable
+private fun ContextSentenceRow(
+    sentence: ReaderSentence,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = sentence.text,
+            style = EnglishReaderStyle,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (sentence.translation.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = sentence.translation,
+                style = ChineseTranslationStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     }
 }
 
